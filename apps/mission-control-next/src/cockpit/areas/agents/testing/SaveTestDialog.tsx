@@ -47,8 +47,9 @@ function SaveTestForm({ workspaceId, assignment, criteria, onClose }: Props) {
         void action.run(
           "save",
           () => saveAgentTestCase({ workspaceId, title, assignment, criteria }),
-          async () => {
-            await client.invalidateQueries({ queryKey: testKeys.cases(workspaceId) });
+          () => {
+            // Not awaited: by the time the list is back, this could close a dialog opened since.
+            void client.invalidateQueries({ queryKey: testKeys.cases(workspaceId) });
             onClose();
           },
         );

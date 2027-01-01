@@ -1,4 +1,4 @@
-import { queryOptions } from "@tanstack/react-query";
+import { infiniteQueryOptions, queryOptions } from "@tanstack/react-query";
 import {
   fetchAgentTest,
   fetchAgentTestCases,
@@ -33,7 +33,10 @@ export const testRunsQuery = (workspaceId: string) =>
   });
 
 export const testCasesQuery = (workspaceId: string) =>
-  queryOptions({
+  infiniteQueryOptions({
     queryKey: testKeys.cases(workspaceId),
-    queryFn: ({ signal }) => fetchAgentTestCases(workspaceId, { signal }),
+    queryFn: ({ pageParam, signal }) =>
+      fetchAgentTestCases(workspaceId, { signal, ...(pageParam ? { after: pageParam } : {}) }),
+    initialPageParam: "",
+    getNextPageParam: (page) => page.next,
   });

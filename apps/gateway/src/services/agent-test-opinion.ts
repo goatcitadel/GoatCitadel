@@ -10,6 +10,7 @@ import {
 } from "@goatcitadel/contracts";
 import type { StoredAgentTestRun } from "@goatcitadel/storage";
 import { labelOf } from "./agent-test-outcome.js";
+import { buildModelChatWardAction } from "./chat-route-local-ward.js";
 import { estimateUsageCostUsd } from "./llm-pricing.js";
 
 /** A model on this computer can need minutes to read every answer. */
@@ -60,7 +61,13 @@ export async function askForAgentTestOpinion(
         },
       ],
     },
-    { callKind: "utility", utilityKind: "agent_test_opinion", workspaceId: run.workspaceId },
+    {
+      callKind: "utility",
+      utilityKind: "agent_test_opinion",
+      workspaceId: run.workspaceId,
+      // It carries Chat answers, so a Ward that keeps this workspace's chats local or off a provider covers it too.
+      wardActions: [buildModelChatWardAction(judge.providerId)],
+    },
   );
   const byLabel = new Map(readReply(response).map((entry) => [entry.answer, entry]));
   const scores = answered.map(({ position, resultId }) => {

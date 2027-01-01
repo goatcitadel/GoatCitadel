@@ -361,6 +361,8 @@ export interface ChatDurableRunBeginDeps {
   ): Promise<unknown>;
   /** When present, the initial durable chat-turn trace is persisted through this store. */
   chatTurnTraces?: Pick<Storage["chatTurnTraces"], "get" | "create">;
+  /** Needed to start an agent test's turn. */
+  agentTests?: Pick<Storage["agentTests"], "admitTurn">;
   capabilityCatalogSnapshots?: Pick<Storage["capabilityCatalogSnapshots"], "create">;
   chatTurnCapabilityProfiles?: Pick<Storage["chatTurnCapabilityProfiles"], "create">;
   sessionMutationAdmissions?: Pick<Storage["sessionMutationAdmissions"], "bindCapabilityProfile">;
@@ -576,8 +578,9 @@ export async function beginDurableChatRun(
       }
       await deps.bindTurnAdmissionToDurableRun(prepared, run.runId);
     }
-    if (deps.chatTurnTraces) {
-      await persistInitialDurableChatTurnTrace({ chatTurnTraces: deps.chatTurnTraces }, prepared, input, run);
+    const { chatTurnTraces, agentTests } = deps;
+    if (chatTurnTraces) {
+      await persistInitialDurableChatTurnTrace({ chatTurnTraces, agentTests }, prepared, input, run);
     }
     if (prepared.branchKind === "retry" || prepared.branchKind === "edit") {
       // A retry/edit's lineage parent is the source turn's parent, while its
@@ -745,13 +748,18 @@ function assertDurablePayloadContainsNoRawRoutedContext(payload: Record<string, 
   }
 }
 
+interface InitialChatTurnTraceDeps {
+  chatTurnTraces: Pick<Storage["chatTurnTraces"], "get" | "create">;
+  agentTests?: Pick<Storage["agentTests"], "admitTurn">;
+}
+
 /**
  * Persist the initial "running" chat-turn trace for a freshly-begun durable run.
  * Idempotent: if a trace already exists for the turn (e.g. a retry re-entered the
  * durable path) it is left untouched.
  */
 export async function persistInitialDurableChatTurnTrace(
-  deps: { chatTurnTraces: Pick<Storage["chatTurnTraces"], "get" | "create"> },
+  deps: InitialChatTurnTraceDeps,
   prepared: PreparedAgentChatTurn,
   input: ChatSendMessageRequest,
   run: DurableRunRecord,
@@ -847,7 +855,7 @@ async function assertPreparedChatCapabilityAdmissionBindings(
  * for cancellation/idempotency ownership before its first SSE payload.
  */
 export async function persistInitialChatTurnTrace(
-  deps: { chatTurnTraces: Pick<Storage["chatTurnTraces"], "get" | "create"> },
+  deps: InitialChatTurnTraceDeps,
   prepared: PreparedAgentChatTurn,
   input: ChatSendMessageRequest,
   run?: DurableRunRecord,
@@ -861,6 +869,12 @@ export async function persistInitialChatTurnTrace(
     if (!(error instanceof NotFoundError)) {
       throw error;
     }
+  }
+  if (prepared.featureAdmission?.references.agentTest) {
+    const { agentTests } = deps;
+    if (!agentTests) throw new Error(`Chat turn ${prepared.turnId} cannot check whether its test still runs.`);
+    // In the same transaction as the trace, so a test that was stopped meanwhile never starts.
+    await agentTests.admitTurn(prepared.turnId);
   }
   await deps.chatTurnTraces.create({
     turnId: prepared.turnId,

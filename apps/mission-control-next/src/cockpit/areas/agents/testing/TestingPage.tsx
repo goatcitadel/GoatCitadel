@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQuery, useQueryClient } from "@tanstack/react-query";
 import { X } from "lucide-react";
 import type { AgentTestCase, AgentTestRunSummary } from "@goatcitadel/contracts";
 import { deleteAgentTestCase, startAgentTest } from "@goatcitadel/mission-control-shared/api/agent-tests";
@@ -70,13 +70,17 @@ function Prepare({ workspaceId }: { workspaceId: string }) {
             (run) => {
               client.setQueryData(testKeys.run(run.runId), run);
               void client.invalidateQueries({ queryKey: testKeys.runs(workspaceId) });
-              // The agents and limits stay, so the next assignment is quick to try.
-              setup.setValue((current) => ({
-                ...EMPTY_SETUP,
-                criteria: current.criteria,
-                blind: current.blind,
-                candidates: current.candidates,
-              }));
+              // The agents and limits stay, so the next assignment is quick to try. One typed meanwhile stays too.
+              setup.setValue((current) =>
+                current.assignment === assignment
+                  ? {
+                      ...EMPTY_SETUP,
+                      criteria: current.criteria,
+                      blind: current.blind,
+                      candidates: current.candidates,
+                    }
+                  : current,
+              );
               navigate(testRunHref(run.runId));
             },
           )
@@ -112,10 +116,10 @@ function Prepare({ workspaceId }: { workspaceId: string }) {
 }
 
 function SavedTests({ workspaceId, onUse }: { workspaceId: string; onUse: (saved: AgentTestCase) => void }) {
-  const query = useQuery(testCasesQuery(workspaceId));
+  const query = useInfiniteQuery(testCasesQuery(workspaceId));
   const client = useQueryClient();
   const remove = useTestAction("delete-saved");
-  const saved = query.data?.items ?? [];
+  const saved = query.data?.pages.flatMap((page) => page.items) ?? [];
   if (!saved.length && !query.isError) return null;
   return (
     <Section title="Saved tests">
@@ -134,7 +138,7 @@ function SavedTests({ workspaceId, onUse }: { workspaceId: string; onUse: (saved
             <IconButton
               icon={<X aria-hidden="true" className="size-4" />}
               label={`Delete ${entry.title}`}
-              disabled={remove.busy === entry.caseId}
+              disabled={Boolean(remove.busy)}
               onClick={() =>
                 void remove.run(
                   entry.caseId,
@@ -149,6 +153,17 @@ function SavedTests({ workspaceId, onUse }: { workspaceId: string; onUse: (saved
           </li>
         ))}
       </ul>
+      {query.hasNextPage ? (
+        <Button
+          size="sm"
+          variant="ghost"
+          className="mt-2"
+          loading={query.isFetchingNextPage}
+          onClick={() => void query.fetchNextPage()}
+        >
+          Show older saved tests
+        </Button>
+      ) : null}
     </Section>
   );
 }

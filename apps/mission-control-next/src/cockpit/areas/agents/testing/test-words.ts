@@ -1,4 +1,5 @@
 import type {
+  ApprovalStatus,
   AgentTestEstimate,
   AgentTestLevel,
   AgentTestResult,
@@ -45,6 +46,13 @@ export const resultStatus = (status: AgentTestResultStatus): StatusPresentation 
 
 export const isActive = ({ status }: Pick<AgentTestResult, "status">) =>
   status === "waiting" || status === "running" || status === "needs_approval";
+
+/** Only the decision. Whether the agent got any further shows in its own status. */
+export const APPROVAL_DECIDED: Readonly<Record<Exclude<ApprovalStatus, "pending">, string>> = {
+  approved: "This was approved.",
+  edited: "This was approved with changes.",
+  rejected: "This was rejected.",
+};
 
 export const OUTDATED: Readonly<Record<NonNullable<AgentTestResult["outdated"]>, string>> = {
   agent_changed: "This agent was changed after the test.",

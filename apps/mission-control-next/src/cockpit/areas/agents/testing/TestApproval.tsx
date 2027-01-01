@@ -3,6 +3,7 @@ import { fetchApproval } from "@goatcitadel/mission-control-shared/api/approvals
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import { Callout } from "../../../ui/Callout";
 import { ApprovalDecisionBar } from "../../inbox/ApprovalDecisionBar";
+import { APPROVAL_DECIDED } from "./test-words";
 
 /** The approval one agent waits for, decided here with the same review as in Chat and the Inbox. */
 export function TestApproval({
@@ -41,7 +42,7 @@ export function TestApproval({
           onInvalidated={settle}
         />
       ) : query.data ? (
-        <p className="text-sm text-fg-muted">Decided. The agent carries on.</p>
+        <p className="text-sm text-fg-muted">{APPROVAL_DECIDED[query.data.status]}</p>
       ) : null}
     </section>
   );

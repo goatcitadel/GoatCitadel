@@ -1381,7 +1381,9 @@ export class ToolPolicyEngine {
       !request.turnId ||
       !request.toolRunId ||
       !request.runId ||
-      !request.workspaceId
+      !request.workspaceId ||
+      // Where nobody can answer, each step is decided on its own and refused if it needs an approval.
+      evaluateAgentCeiling(request.policyContext?.agentCeiling, []).refusesApprovals
     )
       return;
     const reviews = await Promise.all(

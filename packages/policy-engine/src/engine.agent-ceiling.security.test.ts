@@ -222,7 +222,7 @@ describe("agent tool ceiling", () => {
     expect(await free.inspectAccess(request("memory.search", always))).toMatchObject(refused);
   });
 
-  it("keeps an always-ask tool out of a combined review", async () => {
+  it("keeps an always-ask tool, and work that refuses approvals, out of a combined review", async () => {
     await withLedger(async (storage) => {
       const engine = engineWith({ tools: { approvalMode: "approve_all" }, storage });
       const batch = (agentCeiling?: AgentToolCeiling) => ({
@@ -240,6 +240,7 @@ describe("agent tool ceiling", () => {
       });
       expect(await engine.requestChatToolBatchApproval(batch())).toBeDefined();
       expect(await engine.requestChatToolBatchApproval(batch(ceiling({ alwaysAsk: ["memory.*"] })))).toBeUndefined();
+      expect(await engine.requestChatToolBatchApproval(batch(ceiling({ approvals: "refuse" })))).toBeUndefined();
     });
   }, 120_000);
 

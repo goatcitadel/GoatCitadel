@@ -7,9 +7,11 @@ import {
   AgentTestRunInputSchema,
 } from "@goatcitadel/contracts";
 import { z } from "zod";
+import { markMutationCommitted } from "../plugins/idempotency.js";
 import { sendRouteError } from "./_error-handler.js";
 
 const workspaceQuerySchema = z.object({ workspaceId: z.string().trim().min(1).optional() });
+const casesQuerySchema = workspaceQuerySchema.extend({ after: z.string().min(1).optional() });
 const runParamsSchema = z.object({ runId: z.string().trim().min(1) });
 const caseParamsSchema = z.object({ caseId: z.string().trim().min(1) });
 
@@ -36,7 +38,8 @@ export const agentTestsRoutes: FastifyPluginAsync = async (fastify) => {
     const body = AgentTestRunInputSchema.safeParse(request.body);
     if (!body.success) return reply.code(400).send({ error: body.error.flatten() });
     try {
-      return reply.code(201).send(await tests().createRun(body.data, signedInActor(request)));
+      const committed = () => markMutationCommitted(request);
+      return reply.code(201).send(await tests().createRun(body.data, signedInActor(request), committed));
     } catch (error) {
       return sendRouteError(reply, error, request.log);
     }
@@ -53,10 +56,10 @@ export const agentTestsRoutes: FastifyPluginAsync = async (fastify) => {
   });
 
   fastify.get("/api/v1/agent-tests/cases", async (request, reply) => {
-    const query = workspaceQuerySchema.safeParse(request.query);
+    const query = casesQuerySchema.safeParse(request.query);
     if (!query.success) return reply.code(400).send({ error: query.error.flatten() });
     try {
-      return reply.send(await tests().listCases(query.data.workspaceId));
+      return reply.send(await tests().listCases(query.data.workspaceId, query.data.after));
     } catch (error) {
       return sendRouteError(reply, error, request.log);
     }
@@ -120,7 +123,9 @@ export const agentTestsRoutes: FastifyPluginAsync = async (fastify) => {
     const body = AgentTestReviewInputSchema.safeParse(request.body);
     if (!body.success) return reply.code(400).send({ error: body.error.flatten() });
     try {
-      return reply.code(201).send(await tests().review(params.data.runId, body.data, signedInActor(request).actorId));
+      const { actorId } = signedInActor(request);
+      const committed = () => markMutationCommitted(request);
+      return reply.code(201).send(await tests().review(params.data.runId, body.data, actorId, committed));
     } catch (error) {
       return sendRouteError(reply, error, request.log);
     }
@@ -133,7 +138,8 @@ export const agentTestsRoutes: FastifyPluginAsync = async (fastify) => {
     if (!body.success) return reply.code(400).send({ error: body.error.flatten() });
     try {
       const { actorId } = signedInActor(request);
-      return reply.code(201).send(await tests().askForOpinion(params.data.runId, body.data, actorId));
+      const committed = () => markMutationCommitted(request);
+      return reply.code(201).send(await tests().askForOpinion(params.data.runId, body.data, actorId, committed));
     } catch (error) {
       return sendRouteError(reply, error, request.log);
     }

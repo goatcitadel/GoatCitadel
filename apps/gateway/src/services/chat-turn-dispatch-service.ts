@@ -253,7 +253,7 @@ export async function consumePreparedAgentChatTurn(
     await options?.assertDispatchOwnership?.();
     const admit = async () => {
       await persistPreparedChatCapabilityAdmission(storage, prepared);
-      await persistInitialChatTurnTrace({ chatTurnTraces: storage.chatTurnTraces }, prepared, input);
+      await persistInitialChatTurnTrace(storage, prepared, input);
       await activatePreparedAlternativeBranch(host, prepared);
     };
     await storage.runImmediateTransaction(admit);
@@ -924,7 +924,7 @@ export async function launchPreparedAgentChatTurnStream(
     if (!durableRequested) {
       const admit = async () => {
         await persistPreparedChatCapabilityAdmission(host.storage, prepared);
-        await persistInitialChatTurnTrace({ chatTurnTraces: host.storage.chatTurnTraces }, prepared, input);
+        await persistInitialChatTurnTrace(host.storage, prepared, input);
         await activatePreparedAlternativeBranch(host, prepared);
       };
       if (admissionWriteFence) {

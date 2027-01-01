@@ -10,6 +10,13 @@ describe("presentErrorText (WK-N03, IN-L02)", () => {
     });
   });
 
+  it("keeps only the first line of a provider's reason", () => {
+    const body = JSON.stringify({ error: { message: "The prompt is too long.\nrequest_id=abc123" } });
+    expect(presentErrorText(`chat completion failed (400 Bad Request): ${body}`).summary).toBe(
+      "The model's provider said: The prompt is too long.",
+    );
+  });
+
   it.each(['{"error":{"message":"see https://example.test"}}', '{"error":null}', "{cut off}"])(
     "stays neutral when the provider's reason can't be read: %s",
     (body) => {

@@ -3,9 +3,11 @@ import {
   ConflictError,
   FrozenChatAgentSchema,
   NotFoundError,
+  ValidationError,
   readChatTurnFeatureReferences,
   type AgentTestCandidate,
   type AgentTestCase,
+  type AgentTestCasePage,
   type AgentTestLevel,
   type AgentTestOutcome,
   type AgentTestResultStatus,
@@ -196,15 +198,38 @@ export class AgentTestRepository {
     return references?.selectedSkills?.activatedSkills.map(({ skillId }) => skillId) ?? [];
   }
 
-  /** Ties a waiting result to its chat before anything is sent. False when it was stopped meanwhile. */
+  /** Ties a waiting result to its chat before anything is sent. False when it was stopped meanwhile. It still waits. */
   public startResult(resultId: string, sessionId: string, startedAt: string): boolean {
     return (
       this.db
         .prepare(
-          `UPDATE agent_test_results SET session_id = @sessionId, started_at = @startedAt, status = 'running'
-           WHERE result_id = @resultId AND status = 'waiting'`,
+          `UPDATE agent_test_results SET session_id = @sessionId, started_at = @startedAt
+           WHERE result_id = @resultId AND status = 'waiting' AND session_id IS NULL`,
         )
         .run({ resultId, sessionId, startedAt }).changes === 1
+    );
+  }
+
+  /**
+   * Lets a result's turn run. Call it in the transaction that saves the turn: this and `stopWaiting` change the same
+   * row, so either the turn is saved and a stop can see it, or the stop came first and the turn is never saved.
+   */
+  public admitTurn(resultId: string): void {
+    const { changes } = this.db
+      .prepare(
+        `UPDATE agent_test_results SET status = 'running'
+         WHERE result_id = ? AND status = 'waiting' AND session_id IS NOT NULL`,
+      )
+      .run(resultId);
+    if (changes !== 1) throw new ConflictError({ message: "This test has ended. Run a new one." });
+  }
+
+  /** Stops a result whose turn hasn't been admitted, so it never will be. False when there is a turn to cancel. */
+  public stopWaiting(resultId: string): boolean {
+    return (
+      this.db
+        .prepare("UPDATE agent_test_results SET status = 'stopped' WHERE result_id = ? AND status = 'waiting'")
+        .run(resultId).changes === 1
     );
   }
 
@@ -275,11 +300,24 @@ export class AgentTestRepository {
       });
   }
 
-  public listCases(workspaceId: string): AgentTestCase[] {
-    return this.db
-      .prepare("SELECT * FROM agent_test_cases WHERE workspace_id = ? ORDER BY updated_at DESC, case_id")
-      .all<CaseRow>(workspaceId)
-      .map(toCase);
+  /** One page, newest first. `after` is the `next` of the page before it, which works even if that test is gone. */
+  public listCases(workspaceId: string, after?: string, limit = 50): AgentTestCasePage {
+    const cut = after?.indexOf("|") ?? -1;
+    if (after && cut < 1) throw new ValidationError({ message: "That page of saved tests can't be read." });
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM agent_test_cases WHERE workspace_id = @workspaceId
+         ${after ? "AND (updated_at < @updatedAt OR (updated_at = @updatedAt AND case_id > @caseId))" : ""}
+         ORDER BY updated_at DESC, case_id LIMIT @limit`,
+      )
+      .all<CaseRow>({
+        workspaceId,
+        limit: limit + 1,
+        ...(after ? { updatedAt: after.slice(0, cut), caseId: after.slice(cut + 1) } : {}),
+      });
+    const items = rows.slice(0, limit).map(toCase);
+    const last = items.at(-1);
+    return { items, ...(last && rows.length > limit ? { next: `${last.updatedAt}|${last.caseId}` } : {}) };
   }
 
   public getCase(caseId: string): AgentTestCase {

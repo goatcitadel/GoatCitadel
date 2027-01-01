@@ -8907,6 +8907,7 @@ export class GatewayService {
           await this.persistChatStreamChunk(chunk, durableRunId);
         },
         chatTurnTraces: this.storage.chatTurnTraces,
+        agentTests: this.storage.agentTests,
         capabilityCatalogSnapshots: this.storage.capabilityCatalogSnapshots,
         chatTurnCapabilityProfiles: this.storage.chatTurnCapabilityProfiles,
         sessionMutationAdmissions: this.storage.sessionMutationAdmissions,

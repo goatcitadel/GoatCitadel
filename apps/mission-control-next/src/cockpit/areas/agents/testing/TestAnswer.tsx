@@ -106,7 +106,7 @@ function Facts({ result, level, name }: { result: AgentTestResult; level: AgentT
   const tokens =
     inputTokens === undefined && outputTokens === undefined
       ? "Unknown"
-      : `${(inputTokens ?? 0).toLocaleString()} in, ${(outputTokens ?? 0).toLocaleString()} out`;
+      : `${inputTokens?.toLocaleString() ?? "unknown"} in, ${outputTokens?.toLocaleString() ?? "unknown"} out`;
   const facts = [
     ["Model", result.model ? model : "Unknown"],
     ["Time", result.latencyMs === undefined ? "Unknown" : formatDuration(result.latencyMs)],

@@ -24,7 +24,7 @@ Connected services (MCP) can send messages under names the Gateway can't classif
 ## Rules
 
 - A result comes only from the saved turn: its answer, model, usage, tool calls and status. A finished turn reads "Finished", never "Passed". Missing cost reads "Unknown".
-- Blind review is done by the Gateway. Until scores are saved it returns no name, model, cost or instructions for a candidate, and the order is shuffled.
+- Blind review is done by the Gateway. Until scores are saved, or the names are shown without scoring, it returns no name, model, cost or instructions for a candidate, and the order is shuffled.
 - The unsaved draft lives on the test. It never becomes a version, and its run isn't recorded against the agent.
 - A test doesn't count as a run of the agent. `agent_executions.origin` is `test` and the card's count leaves it out.
 - Tests stay out of Work. A test's durable runs carry `agentTestRunId`, and the run history leaves them and their follow-up steps out.

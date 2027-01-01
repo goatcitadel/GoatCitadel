@@ -49,7 +49,7 @@ function readModelProviderReason(text: string): string | undefined {
   if (!body) return undefined;
   try {
     const { error } = JSON.parse(body) as { error?: { message?: unknown } };
-    const reason = typeof error?.message === "string" ? error.message.trim() : "";
+    const reason = typeof error?.message === "string" ? error.message.trim().split(/\r?\n/u)[0]!.trim() : "";
     return reason && !TECHNICAL_TEXT.test(reason) ? `The model's provider said: ${reason}` : undefined;
   } catch {
     return undefined;

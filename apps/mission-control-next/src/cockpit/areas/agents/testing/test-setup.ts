@@ -89,7 +89,10 @@ export const withModel = (candidate: TestCandidate, model: AgentTestModel): Test
 const sameSource = ({ input: a }: TestCandidate, { input: b }: TestCandidate) =>
   a.kind === b.kind &&
   ("agentId" in a ? a.agentId : undefined) === ("agentId" in b ? b.agentId : undefined) &&
-  (a.kind === "version" ? a.revision : 0) === (b.kind === "version" ? b.revision : 0);
+  (a.kind === "version" ? a.revision : 0) === (b.kind === "version" ? b.revision : 0) &&
+  a.model?.providerId === b.model?.providerId &&
+  a.model?.model === b.model?.model &&
+  a.model?.thinkingLevel === b.model?.thinkingLevel;
 
 /** "Test" on an agent adds it once. A newer draft of the same agent takes the place of the older one. */
 export const withCandidate =

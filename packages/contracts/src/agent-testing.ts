@@ -104,6 +104,12 @@ export interface AgentTestCase {
   updatedAt: string;
 }
 
+/** Saved tests, newest first. `next` is missing on the last page. */
+export interface AgentTestCasePage {
+  items: AgentTestCase[];
+  next?: string;
+}
+
 /** `finished` means the turn ended with an answer. It doesn't say the answer is right. */
 export type AgentTestResultStatus =
   | "waiting"

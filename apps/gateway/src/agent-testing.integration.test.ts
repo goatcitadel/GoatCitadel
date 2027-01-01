@@ -11,15 +11,19 @@ import {
   type AgentTestLevel,
   type AgentTestRun,
   type AgentTestRunSummary,
+  type CitadelAccessSnapshot,
 } from "@goatcitadel/contracts";
 import { afterAll, beforeAll, describe, expect, it, vi } from "vitest";
 import { buildApp } from "./app.js";
+import { GatewayService } from "./services/gateway-service.js";
 import { startFakeOpenAiCompatibleServer, type FakeOpenAiServer } from "./test/fake-openai-server.js";
 
 const providerId = "agent-test-fixture";
 const model = "fixture-chat";
 const other = "fixture-careful";
 const TOKEN = "agent-test-operator-token";
+
+const realBegin = GatewayService.prototype.beginDurableChatRun;
 
 interface ToolCall {
   name: string;
@@ -246,8 +250,16 @@ describe("agent tests", { timeout: 60_000 }, () => {
       const stopped = await request<AgentTestRun>("POST", `/api/v1/agent-tests/${run.runId}/stop`, 200);
       expect(stopped.status).toBe("stopped");
       expect(stopped.results.map(({ status }) => status)).toEqual(Array(5).fill("stopped"));
+      // Chat's own record, not only the test's: the turn was cancelled, and a late answer doesn't change that.
+      const turns = () =>
+        rows(
+          "SELECT status FROM chat_turn_traces WHERE turn_id IN (SELECT result_id FROM agent_test_results WHERE run_id = ?)",
+          run.runId,
+        );
+      expect(turns()).toEqual([{ status: "cancelled" }]);
       release();
       await gateway.services.agents.tests.idle();
+      expect(turns()).toEqual([{ status: "cancelled" }]);
       expect(completionBodies(start)).toHaveLength(1);
       const chats = () =>
         rows("SELECT session_id FROM chat_session_meta WHERE title = 'Agent test'").map((row) => row.session_id);
@@ -262,6 +274,33 @@ describe("agent tests", { timeout: 60_000 }, () => {
     } finally {
       release();
       hold = undefined;
+    }
+  });
+
+  it("sends nothing when the test is stopped after Chat accepted an answer but before its turn is saved", async () => {
+    const agent = await createAgent("raced", "Look first.");
+    const start = provider.requests.length;
+    let stopped: AgentTestRun | undefined;
+    let runId = "";
+    // Accepting the turn froze its instructions. Nothing says yet that it will run.
+    const begin = vi.spyOn(GatewayService.prototype, "beginDurableChatRun");
+
+    begin.mockImplementation(async function (this: GatewayService, ...args) {
+      expect(args[0].featureAdmission?.references.agentTest?.runId).toBe(runId);
+      stopped = await request<AgentTestRun>("POST", `/api/v1/agent-tests/${runId}/stop`, 200);
+      return realBegin.apply(this, args);
+    });
+    try {
+      ({ runId } = await startTest("real_tools", [{ kind: "agent", agentId: agent.agentId }]));
+      await gateway.services.agents.tests.idle();
+      expect(begin).toHaveBeenCalledOnce();
+      expect(stopped?.results.map(({ status }) => status)).toEqual(["stopped"]);
+      const [result] = rows("SELECT result_id, status FROM agent_test_results WHERE run_id = ?", runId);
+      expect(result?.status).toBe("stopped");
+      expect(rows("SELECT turn_id FROM chat_turn_traces WHERE turn_id = ?", String(result?.result_id))).toEqual([]);
+      expect(completionBodies(start)).toEqual([]);
+    } finally {
+      begin.mockRestore();
     }
   });
 
@@ -297,6 +336,40 @@ describe("agent tests", { timeout: 60_000 }, () => {
     ]);
     expect(completionBodies(start).join()).not.toContain("Agent judged");
     expect(await summaryOf(run.runId)).toMatchObject({ scored: false });
+
+    const key = "one-opinion";
+    opinion = JSON.stringify(["A", "B"].map((answer) => ({ answer, scores, note: "Again." })));
+    const before = provider.requests.length;
+    // The opinion is saved, then reading the test fails. Sending the same request again must not pay for another.
+    const reading = vi.spyOn(gateway.services.agents.tests, "getRun").mockRejectedValue(new Error("unreadable"));
+    await request("POST", url, 500, { providerId, model: other }, key);
+    reading.mockRestore();
+    await inject("POST", url, { providerId, model: other }, key);
+    expect(completionBodies(before)).toHaveLength(1);
+    expect((await read(run.runId)).reviews).toHaveLength(2);
+    opinion = undefined;
+  });
+
+  it("doesn't send answers to a judge that a Ward keeps this workspace's chats from", async () => {
+    const run = await finished(await startTest("answer_only", [{ kind: "none" }]));
+    const wards = "/api/v1/citadels/personal/wards";
+    const access = "/api/v1/citadels/personal/access";
+    const added = await request<CitadelAccessSnapshot>("POST", wards, 201, {
+      name: "No fixture",
+      actionPattern: `model.chat.${providerId}`,
+      effect: "deny",
+      expectedRevision: (await request<CitadelAccessSnapshot>("GET", access, 200)).revision,
+    });
+    const start = provider.requests.length;
+    try {
+      const url = `/api/v1/agent-tests/${run.runId}/opinion`;
+      const refused = await request<{ error: string }>("POST", url, 403, { providerId, model: other });
+      expect(refused.error).toContain("Ward denies");
+      expect(completionBodies(start)).toEqual([]);
+    } finally {
+      const { wardId } = added.wards.find(({ name }) => name === "No fixture")!;
+      await request("DELETE", `${wards}/${wardId}`, 200, { expectedRevision: added.revision });
+    }
   });
 
   it("saves a test to run again, and says when it can't know the cost", async () => {
@@ -409,17 +482,18 @@ describe("agent tests", { timeout: 60_000 }, () => {
     url: string,
     status: number,
     payload?: object,
+    key?: string,
   ) {
-    const response = await inject(method, url, payload);
+    const response = await inject(method, url, payload, key);
     expect(response.statusCode, `${method} ${url}: ${response.body}`).toBe(status);
     return (response.body ? response.json() : undefined) as T;
   }
 
-  async function inject(method: "GET" | "POST" | "PATCH" | "DELETE", url: string, payload?: object) {
+  async function inject(method: "GET" | "POST" | "PATCH" | "DELETE", url: string, payload?: object, key?: string) {
     return await gateway.inject({
       method,
       url,
-      headers: { authorization: `Bearer ${TOKEN}`, "idempotency-key": `agent-test-${++sequence}` },
+      headers: { authorization: `Bearer ${TOKEN}`, "idempotency-key": key ?? `agent-test-${++sequence}` },
       payload,
     });
   }

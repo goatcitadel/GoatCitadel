@@ -1,6 +1,7 @@
 import type {
   AgentTestCase,
   AgentTestCaseInput,
+  AgentTestCasePage,
   AgentTestEstimate,
   AgentTestEstimateInput,
   AgentTestOpinionInput,
@@ -13,7 +14,8 @@ import { request } from "./client-core.js";
 
 const BASE = "/api/v1/agent-tests";
 const one = (runId: string) => `${BASE}/${encodeURIComponent(runId)}`;
-const inWorkspace = (workspaceId: string) => `?${new URLSearchParams({ workspaceId })}`;
+const inWorkspace = (workspaceId: string, more: Record<string, string> = {}) =>
+  `?${new URLSearchParams({ workspaceId, ...more })}`;
 const post = <T>(url: string, input?: object) =>
   request<T>(url, { method: "POST", ...(input ? { body: JSON.stringify(input) } : {}) });
 
@@ -59,9 +61,9 @@ export async function estimateAgentTest(input: AgentTestEstimateInput): Promise<
 
 export async function fetchAgentTestCases(
   workspaceId: string,
-  { signal }: ReadOptions = {},
-): Promise<{ items: AgentTestCase[] }> {
-  return request(`${BASE}/cases${inWorkspace(workspaceId)}`, { signal });
+  { after, signal }: ReadOptions & { after?: string } = {},
+): Promise<AgentTestCasePage> {
+  return request(`${BASE}/cases${inWorkspace(workspaceId, after ? { after } : {})}`, { signal });
 }
 
 export async function saveAgentTestCase(input: AgentTestCaseInput): Promise<AgentTestCase> {

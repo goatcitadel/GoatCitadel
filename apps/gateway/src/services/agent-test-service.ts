@@ -14,6 +14,7 @@ import {
   type AgentTestCandidate,
   type AgentTestCandidateInput,
   type AgentTestCase,
+  type AgentTestCasePage,
   type AgentTestCaseInput,
   type AgentTestEstimate,
   type AgentTestEstimateInputSchema,
@@ -80,6 +81,10 @@ export interface AgentTestHost {
   now?(): Date;
 }
 
+/** Called once a change is saved, so a later failure can't make the same request run again. */
+type Committed = () => Promise<void>;
+const ignoreCommit: Committed = async () => undefined;
+
 interface Prepared {
   candidate: AgentTestCandidate;
   agent?: FrozenChatAgent;
@@ -95,6 +100,8 @@ export class AgentTestService {
   private readonly running = new Set<Promise<void>>();
 
   private readonly llm: AgentTestHost["llm"];
+  /** Ends when the last agent on a model on this computer has answered, whichever test it is in. */
+  private lastLocal: Promise<unknown> = Promise.resolve();
 
   public constructor(private readonly host: AgentTestHost) {
     this.llm = host.llm;
@@ -108,6 +115,7 @@ export class AgentTestService {
   public async createRun(
     input: z.output<typeof AgentTestRunInputSchema>,
     actor: AgentTestActor = {},
+    committed: Committed = ignoreCommit,
   ): Promise<AgentTestRun> {
     const prepared: Prepared[] = [];
     for (const candidate of input.candidates) prepared.push(await this.prepare(candidate));
@@ -136,6 +144,7 @@ export class AgentTestService {
       })
       .finally(() => this.running.delete(work));
     this.running.add(work);
+    await committed();
     return this.present(run);
   }
 
@@ -152,11 +161,14 @@ export class AgentTestService {
     const run = await this.settle(await this.tests.getRun(runId));
     if (run.status !== "running") return this.present(run);
     for (const result of run.results.filter(isActive)) {
+      // One that is still being prepared can't start after this, because saving its turn needs it to be waiting.
+      if (await this.tests.stopWaiting(result.resultId)) continue;
       const turn = await readAgentTestTurn(this.host.storage, result.resultId);
-      if (turn && !turn.outcome && result.sessionId)
-        await this.host.cancel(result.sessionId, result.resultId, actorId).catch(ignoreMissing);
+      // Read again: it may have been given its chat since this stop began.
+      const { sessionId } = (await this.tests.getRun(runId)).results[result.position] ?? result;
+      if (turn && !turn.outcome && sessionId)
+        await this.host.cancel(sessionId, result.resultId, actorId).catch(ignoreMissing);
       const ended = turn && (await readAgentTestTurn(this.host.storage, result.resultId));
-      // One that was never sent stays unsent: admission refuses a result that has ended.
       await this.tests.updateResult(result.resultId, ended?.outcome ? ended.status : "stopped", ended?.outcome);
     }
     await this.tests.finishRun(runId, "stopped", this.now().toISOString());
@@ -173,7 +185,12 @@ export class AgentTestService {
     await this.tests.deleteRun(runId);
   }
 
-  public async review(runId: string, input: AgentTestReviewInput, actorId?: string): Promise<AgentTestRun> {
+  public async review(
+    runId: string,
+    input: AgentTestReviewInput,
+    actorId?: string,
+    committed: Committed = ignoreCommit,
+  ): Promise<AgentTestRun> {
     const run = await this.settle(await this.tests.getRun(runId));
     if (run.status === "running") throw new ConflictError({ message: "Wait until every agent has finished." });
     assertScoresFit(run, input.scores);
@@ -182,11 +199,17 @@ export class AgentTestService {
       { reviewId: randomUUID(), kind: "person", scores: input.scores, createdAt: this.now().toISOString() },
       actorId,
     );
+    await committed();
     return this.getRun(runId);
   }
 
   /** Asks one model to score the answers. It sees letters, never names. */
-  public async askForOpinion(runId: string, judge: AgentTestOpinionInput, actorId?: string): Promise<AgentTestRun> {
+  public async askForOpinion(
+    runId: string,
+    judge: AgentTestOpinionInput,
+    actorId?: string,
+    committed: Committed = ignoreCommit,
+  ): Promise<AgentTestRun> {
     const run = await this.settle(await this.tests.getRun(runId));
     if (run.status === "running") throw new ConflictError({ message: "Wait until every agent has finished." });
     const { scores, costUsd } = await askForAgentTestOpinion(
@@ -194,7 +217,9 @@ export class AgentTestService {
         try {
           return await this.host.complete(request, attribution);
         } catch (error) {
-          if (isGoatError(error)) throw error;
+          // A refusal by a Ward arrives wrapped, and says what to do.
+          const refusal = error instanceof Error && isGoatError(error.cause) ? error.cause : error;
+          if (isGoatError(refusal)) throw refusal;
           log.warn("a model could not give its opinion of a test", { runId, error: messageOf(error) });
           throw new ExternalServiceError("The model didn't answer. Try again, or choose another model.");
         }
@@ -213,6 +238,7 @@ export class AgentTestService {
       },
       actorId,
     );
+    await committed();
     return this.getRun(runId);
   }
 
@@ -240,8 +266,8 @@ export class AgentTestService {
     };
   }
 
-  public async listCases(workspaceId?: string): Promise<{ items: AgentTestCase[] }> {
-    return { items: await this.tests.listCases(this.host.normalizeWorkspaceId(workspaceId)) };
+  public async listCases(workspaceId?: string, after?: string): Promise<AgentTestCasePage> {
+    return await this.tests.listCases(this.host.normalizeWorkspaceId(workspaceId), after);
   }
 
   public async createCase(input: AgentTestCaseInput, actorId?: string): Promise<AgentTestCase> {
@@ -319,20 +345,30 @@ export class AgentTestService {
       });
     }, LEASE_RENEWAL_MS);
     renewal.unref();
-    const work = async () => {
-      for (let next = waiting.shift(); next; next = waiting.shift()) await this.answer(run, next, actor);
-    };
     try {
-      // Agents on this computer's own model would slow each other down until some time out, so they take turns.
       const local = usesLocalProvider(
         this.llm,
         run.results.map(({ candidate }) => candidate.model?.providerId),
       );
+      const work = async () => {
+        for (let next = waiting.shift(); next; next = waiting.shift()) {
+          const result = next;
+          const answer = () => this.answer(run, result, actor);
+          await (local ? this.inLocalTurn(answer) : answer());
+        }
+      };
       await Promise.all(Array.from({ length: local ? 1 : AT_THE_SAME_TIME }, work));
     } finally {
       clearInterval(renewal);
     }
     await this.settle(await this.tests.getRun(run.runId));
+  }
+
+  /** Agents on this computer's own model would slow each other down until some time out, so they take turns. */
+  private async inLocalTurn(answer: () => Promise<void>): Promise<void> {
+    const turn = this.lastLocal.then(answer);
+    this.lastLocal = turn.catch(() => undefined);
+    await turn;
   }
 
   private async answer(run: StoredAgentTestRun, result: StoredAgentTestResult, actor: AgentTestActor): Promise<void> {

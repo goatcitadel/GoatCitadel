@@ -97,7 +97,8 @@ describe("agent test service", () => {
     const run = await tests.getRun(runId);
     expect(run.results[0]).toMatchObject({ status: "failed", error: "GoatCitadel couldn't send the assignment." });
     expect(JSON.stringify(run)).not.toContain("ECONNREFUSED");
-    expect(run.results[1]!.status).toBe("running");
+    // This stand-in saves no turn, so the other one still waits.
+    expect(run.results[1]!.status).toBe("waiting");
   });
 
   it("deletes the chat of a candidate that was stopped while it opened, and sends nothing", async () => {
@@ -137,6 +138,11 @@ describe("agent test service", () => {
     await tests.createRun(input(4));
     await tests.idle();
     expect(most).toBe(expected);
+    // Two tests at once share this computer too.
+    most = 0;
+    await Promise.all([tests.createRun(input(1)), tests.createRun(input(1))]);
+    await tests.idle();
+    expect(most).toBe(Math.min(expected, 2));
   });
 
   it("says plainly that a judging model didn't answer", async () => {
@@ -148,6 +154,31 @@ describe("agent test service", () => {
     await expect(tests.askForOpinion(runId, { providerId: "local", model: "small" })).rejects.toThrow(
       "The model didn't answer. Try again, or choose another model.",
     );
+  });
+
+  it("reports a saved review before it reads the test again, so a failed read can't repeat it", async () => {
+    const complete = vi.fn(async () => ({
+      choices: [{ message: { content: JSON.stringify([{ answer: "A", scores }]) } }],
+    }));
+    const tests = service({ complete: complete as never });
+    const { runId, criteria } = await tests.createRun(input(1));
+    const scores = Object.fromEntries(criteria.map(({ id }) => [id, 3]));
+    await tests.idle();
+    const [result] = (await tests.getRun(runId)).results;
+    await storage.agentTests.updateResult(result!.resultId, "finished", { answer: "Hold.", toolCalls: [], skills: [] });
+    await tests.getRun(runId);
+    const unreadable = async () => {
+      vi.spyOn(tests, "getRun").mockRejectedValue(new Error("unreadable"));
+    };
+    for (const save of [
+      () => tests.review(runId, { scores: [] }, undefined, unreadable),
+      () => tests.askForOpinion(runId, priced, undefined, unreadable),
+    ]) {
+      await expect(save()).rejects.toThrow("unreadable");
+      vi.restoreAllMocks();
+    }
+    expect((await tests.getRun(runId)).reviews.map(({ kind }) => kind).sort()).toEqual(["model", "person"]);
+    expect(complete).toHaveBeenCalledOnce();
   });
 
   it("estimates from list prices, and gives no total when one price is unknown", async () => {

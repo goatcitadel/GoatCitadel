@@ -18,6 +18,7 @@ import { __resetFormDirtyRegistryForTests } from "../../../../features/native-ro
 import { prepareReadyDialogFixture } from "../../../../test/ready-dialog-fixture";
 import { CockpitNavigationProvider } from "../../../app/CockpitNavigationProvider";
 import { AgentsArea } from "../AgentsArea";
+import { EMPTY_SETUP, savedCandidate, withCandidate, withModel } from "./test-setup";
 import { agentRecord } from "../agents.test-support";
 
 prepareReadyDialogFixture();
@@ -384,6 +385,75 @@ it("names the judge of an opinion, and says what failed without losing the page"
   await see("Opinion of big");
   await see("Finished the job: 3 of 4");
   expect(document.body.textContent).toContain("Names the risk.");
+});
+
+it("shows older saved tests when asked", async () => {
+  const saved = (caseId: string) => ({
+    ...{ caseId, workspaceId: "one", title: `Saved ${caseId}`, assignment: "Review it.", criteria: [] },
+    ...{ createdAt: "", updatedAt: "" },
+  });
+  vi.mocked(api.fetchAgentTestCases).mockImplementation(async (_workspace, options) =>
+    options?.after ? { items: [saved("old")] } : { items: [saved("new")], next: "page-2" },
+  );
+  await open("/agents?view=testing");
+  await see("Saved new");
+  await click("Show older saved tests");
+  await see("Saved old");
+  expect(api.fetchAgentTestCases).toHaveBeenLastCalledWith("one", expect.objectContaining({ after: "page-2" }));
+  expect(button("Show older saved tests")).toBeUndefined();
+});
+
+it("keeps an agent's other models in the test when it is added again", () => {
+  const agent = savedCandidate({ agentId: "release", name: "Release reviewer" });
+  const other = withModel(agent, { providerId: "acme", model: "big" });
+  const setup = [agent, other, agent].reduce((current, entry) => withCandidate(entry)(current), EMPTY_SETUP);
+  expect(setup.candidates).toEqual([other, agent]);
+});
+
+it("keeps an assignment typed while the test before it is starting", async () => {
+  let started = (_run: AgentTestRun) => {};
+  vi.mocked(api.startAgentTest).mockImplementation(() => new Promise((resolve) => (started = resolve)));
+  await open("/agents?view=testing");
+  await write("Assignment", "First one.");
+  await click("Add an agent");
+  await click("Add");
+  await click("Run test");
+  await write("Assignment", "Second one.");
+  await act(async () => started(testRun()));
+  await click("New test");
+  expect(visible<HTMLTextAreaElement>("textarea")[0]!.value).toBe("Second one.");
+});
+
+it("doesn't put Goatherder in the place of an agent that is gone", async () => {
+  await open("/agents?view=testing");
+  await click("Add an agent");
+  await vi.waitFor(() => expect(visible("option").some((item) => item.textContent === mine.name)).toBe(true));
+  await choose("Agent", mine.agentId);
+  vi.mocked(agentsApi.fetchAgents).mockResolvedValue({ items: [] });
+  await act(async () => client.invalidateQueries());
+  await see("This agent isn't available anymore.");
+  expect(button("Add")!.disabled).toBe(true);
+  // The list shows that too, so "No agent" can still be chosen on purpose.
+  expect(visible<HTMLSelectElement>("select")[0]!.selectedOptions[0]!.textContent).toBe("Not available");
+  await choose("Agent", "");
+  expect(button("Add")!.disabled).toBe(false);
+});
+
+it("says so when something else is pressed before the last request is done", async () => {
+  vi.mocked(api.reviewAgentTest).mockImplementation(() => new Promise(() => undefined));
+  await open("/agents?view=testing&testId=run-1");
+  await click("Show names without scoring");
+  await click("Delete this test");
+  await click("Yes, delete it");
+  await see("Wait until the last thing you pressed is done");
+  expect(api.deleteAgentTest).not.toHaveBeenCalled();
+});
+
+it("shows a token count the provider left out as unknown", async () => {
+  const [first] = shownRun().results;
+  vi.mocked(api.fetchAgentTest).mockResolvedValue(shownRun({ results: [{ ...first!, outputTokens: undefined }] }));
+  await open("/agents?view=testing&testId=run-1");
+  await see("1,200 in, unknown out");
 });
 
 it("deletes a test only after asking", async () => {

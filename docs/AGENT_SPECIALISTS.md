@@ -176,10 +176,10 @@ The limits are for one run: one reply, or one piece of work given to a worker. T
 - With the **safe** permission profile, which is the default, memory search and file reading ask first. Read only then leaves them out, and mostly offers web and session search.
 - No level saves memories, sends messages or email, sets schedules, or hands work to other agents. A connected service can do any of these in Real tools once you approve the call.
 - An agent's own limits still apply. A level can only narrow them.
-- **Hide names until I've scored** is enforced by the Gateway. Until you save scores, it doesn't return the name, model, cost or instructions behind an answer.
-- **Finished** means the reply ended. It doesn't mean the answer is right. Your scores and **A model's opinion** are judgements, and the two are kept apart.
+- **Hide names until I've scored** is enforced by the Gateway. Until you save scores or choose **Show names without scoring**, it doesn't return the name, model, cost or instructions behind an answer.
+- **Finished** means the reply ended. It doesn't mean the answer is right. Your scores and **A model's opinion** are judgements, and the two are kept apart. Wards on chat models apply to the opinion too.
 - An unknown cost reads **Unknown**. A cost worked out from list prices is marked as such.
-- Three agents answer at a time. If one uses a model on this computer, they take turns, so **Time** isn't spent waiting for each other.
+- Three agents answer at a time. Agents on a model on this computer take turns, across tests too, so **Time** isn't spent waiting for each other.
 - Tests don't count as an agent's runs and don't appear in Chat or Work.
 
 The Gateway serves these under `/api/v1/agent-tests`. Starting a Real tools test needs `"confirmRealTools": true`.

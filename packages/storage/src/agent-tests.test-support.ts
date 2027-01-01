@@ -93,6 +93,22 @@ export function agentTestStoreTests(open: () => DatabaseClient): void {
     assert.deepEqual(repo.recentTokens("real_tools"), []);
   });
 
+  it("lets either a stop or the turn win, never both", () => {
+    const { repo, run, first, second } = start(open());
+    const status = (position: number) => repo.getRun(run.runId).results[position]?.status;
+    assert.throws(() => repo.admitTurn(first.resultId), /has ended/, "nothing may run before it has its chat");
+    repo.startResult(first.resultId, randomUUID(), AT);
+    repo.startResult(second.resultId, randomUUID(), AT);
+    assert.equal(status(0), "waiting");
+    assert.equal(repo.stopWaiting(first.resultId), true);
+    assert.throws(() => repo.admitTurn(first.resultId), /has ended/);
+    assert.equal(status(0), "stopped");
+    repo.admitTurn(second.resultId);
+    assert.equal(status(1), "running");
+    assert.equal(repo.stopWaiting(second.resultId), false);
+    assert.throws(() => repo.admitTurn(second.resultId), /has ended/, "a test's chat answers once");
+  });
+
   it("ends a run once, and only a person's scores show the names", () => {
     const { repo, run, first } = start(open());
     assert.equal(repo.renewLease(run.runId, "2026-12-31T00:01:00.000Z"), true);
@@ -134,8 +150,22 @@ export function agentTestStoreTests(open: () => DatabaseClient): void {
       updatedAt: AT,
     };
     assert.deepEqual(repo.createCase(saved, "operator"), saved);
-    assert.deepEqual(repo.listCases(saved.workspaceId), [saved]);
-    assert.deepEqual(repo.listCases("another"), []);
+    assert.deepEqual(repo.listCases(saved.workspaceId), { items: [saved] });
+    assert.deepEqual(repo.listCases("another"), { items: [] });
+    const others = [AT, AT, "2020-01-01T00:00:00.000Z"].map((updatedAt) =>
+      repo.createCase({ ...saved, caseId: randomUUID(), updatedAt }),
+    );
+    const seen: string[] = [];
+    let next: string | undefined;
+    do {
+      const page = repo.listCases(saved.workspaceId, next, 1);
+      seen.push(...page.items.map(({ caseId }) => caseId));
+      next = page.next;
+    } while (next && seen.length < 10);
+    assert.equal(seen.length, 4);
+    assert.deepEqual(new Set(seen), new Set([saved, ...others].map(({ caseId }) => caseId)));
+    assert.equal(seen.at(-1), others[2]!.caseId);
+    assert.throws(() => repo.listCases(saved.workspaceId, "nonsense"));
     repo.deleteCase(saved.caseId);
     assert.throws(() => repo.deleteCase(saved.caseId));
   });

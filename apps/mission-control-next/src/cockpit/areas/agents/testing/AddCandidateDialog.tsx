@@ -55,11 +55,18 @@ function AddCandidateForm({ onAdd, onClose }: { onAdd: (candidate: TestCandidate
   });
   const older = versions.data?.items.filter((entry) => !entry.unreadable && entry.revision !== agent?.revision) ?? [];
   const failed = agents.error ?? versions.error;
+  // Archived or deleted since it was chosen. Adding Goatherder in its place would test the wrong thing.
+  const gone = Boolean(agentId) && !agent;
   return (
     <div className="grid gap-4">
       {failed ? (
         <Callout announce={false} tone="error">
           {describeApiError(failed).summary}
+        </Callout>
+      ) : null}
+      {gone ? (
+        <Callout announce={false} tone="error">
+          This agent isn&apos;t available anymore. Choose another one.
         </Callout>
       ) : null}
       <Field label="Agent">
@@ -73,6 +80,7 @@ function AddCandidateForm({ onAdd, onClose }: { onAdd: (candidate: TestCandidate
               setRevision("");
             }}
           >
+            {gone ? <option value={agentId}>Not available</option> : null}
             <option value="">No agent (Goatherder)</option>
             {active.map((entry) => (
               <option key={entry.agentId} value={entry.agentId}>
@@ -114,6 +122,7 @@ function AddCandidateForm({ onAdd, onClose }: { onAdd: (candidate: TestCandidate
         <Button onClick={onClose}>Cancel</Button>
         <Button
           variant="primary"
+          disabled={gone}
           onClick={() => {
             const source = !agent
               ? NO_AGENT
