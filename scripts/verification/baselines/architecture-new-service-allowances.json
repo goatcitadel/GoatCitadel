@@ -3985,10 +3985,10 @@
     {
       "path": "apps/gateway/src/services/agent-test-composition.ts",
       "planStep": "C0",
-      "reason": "Connects agent tests to Chat's own hidden chats, turns and settings, so a test uses the same runtime as Chat.",
+      "reason": "Connects agent tests to Chat's own hidden chats, turns and settings, so a test uses the same runtime as Chat, and connects agent activity to its records.",
       "evidence": "agent-testing.integration.test.ts covers the running Gateway at every level.",
       "maxHostCallbacks": 0,
-      "maxDependencyMemberAccesses": 9
+      "maxDependencyMemberAccesses": 10
     },
     {
       "path": "apps/gateway/src/services/agent-test-service.ts",
@@ -3997,6 +3997,14 @@
       "evidence": "agent-test-service.test.ts and agent-testing.integration.test.ts cover limits, hidden names, approvals, restarts and deletion.",
       "maxHostCallbacks": 24,
       "maxDependencyMemberAccesses": 24
+    },
+    {
+      "path": "apps/gateway/src/services/agent-activity-service.ts",
+      "planStep": "C0",
+      "reason": "One owner for reading what agents worked on from saved records, and for a person's rating of a run.",
+      "evidence": "chat-agent.integration.test.ts covers the running Gateway; agent-activity.test.ts covers the records on both databases.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 10
     }
   ]
 }

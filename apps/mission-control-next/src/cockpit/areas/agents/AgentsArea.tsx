@@ -8,6 +8,7 @@ import { AreaHeader, AreaTabsProvider } from "../../ui/AreaHeader";
 import { AREA_PAGE } from "../../ui/area-layout";
 import { Button } from "../../ui/Button";
 import { EmptyState } from "../../ui/EmptyState";
+import { ActivityPage } from "./activity/ActivityPage";
 import { AgentEditor } from "./AgentEditor";
 import { AgentHistory } from "./AgentHistory";
 import { AGENTS_TABS } from "./agents-links";
@@ -20,7 +21,8 @@ import { TestingPage } from "./testing/TestingPage";
 
 /**
  * The Agents area. One address, `/agents`, with the query its old Library page used: `agentId` opens an agent (and
- * `view=history` its versions), `view=create` starts a new one, `view=testing` is the Testing tab (`testId` opens one test) and `view=catalog` is the Imported tab.
+ * `view=history` its versions), `view=create` starts a new one, `view=testing` is the Testing tab (`testId` opens one
+ * test), `view=activity` is the Activity tab (`run` opens one run) and `view=catalog` is the Imported tab.
  */
 export function AgentsArea() {
   const { search, navigate } = useCockpitRoute();
@@ -31,6 +33,7 @@ export function AgentsArea() {
   const view = params.get("view");
   const imported = !agentId && view === "catalog";
   const testing = !agentId && view === "testing";
+  const activity = !agentId && view === "activity";
   // Kept here, so coming back from an agent finds the list as it was left.
   const [list, setList] = useState(DEFAULT_LIST_VIEW);
   const inside = Boolean(agentId) || view === "create";
@@ -38,7 +41,7 @@ export function AgentsArea() {
     <AreaTabsProvider
       label="Agents sections"
       tabs={AGENTS_TABS}
-      current={inside ? "" : imported ? "imported" : testing ? "testing" : "mine"}
+      current={inside ? "" : imported ? "imported" : testing ? "testing" : activity ? "activity" : "mine"}
       parent={inside ? AGENTS_TABS[0] : undefined}
       navigate={(href) => navigate(href)}
     >
@@ -49,6 +52,8 @@ export function AgentsArea() {
           <NewAgent workspaceId={workspaceId} />
         ) : testing ? (
           <TestingPage runId={params.get("testId") ?? undefined} workspaceId={workspaceId} />
+        ) : activity ? (
+          <ActivityPage workspaceId={workspaceId} />
         ) : imported ? (
           <>
             <AreaHeader

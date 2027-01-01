@@ -25,6 +25,19 @@ export const AGENT_RUNTIME_POSTGRES_SQL = `
 ALTER TABLE chat_session_prefs ADD COLUMN IF NOT EXISTS agent_id TEXT;
 ${EXECUTIONS_TABLE}`;
 
+export const AGENT_ACTIVITY_INDEX_SQL =
+  "CREATE INDEX IF NOT EXISTS idx_agent_executions_workspace ON agent_executions(workspace_id, created_at);";
+
+/** What a person thought of one run, and the order the activity page reads runs in. */
+export const AGENT_ACTIVITY_POSTGRES_SQL = `
+ALTER TABLE agent_executions ADD COLUMN IF NOT EXISTS rating TEXT;
+ALTER TABLE agent_executions ADD COLUMN IF NOT EXISTS rating_note TEXT;
+ALTER TABLE agent_executions ADD COLUMN IF NOT EXISTS rated_at TEXT;
+ALTER TABLE agent_executions ADD COLUMN IF NOT EXISTS rated_by TEXT;
+${AGENT_ACTIVITY_INDEX_SQL}
+`;
+export const AGENT_ACTIVITY_COLUMNS = ["rating", "rating_note", "rated_at", "rated_by"] as const;
+
 export const AGENT_EXECUTIONS_SQLITE_SQL = EXECUTIONS_TABLE.replaceAll(/\bBIGINT\b/g, "INTEGER");
 
 /** Written in the transaction that admits the work. A row means the work was admitted, not that it succeeded. */

@@ -16,6 +16,7 @@ All notable changes to GoatCitadel are documented in this file.
 
 ### Added
 
+- **Agents → Activity** shows what each agent worked on: status, model, tokens, cost, time, tools and approvals, all from saved records. Filter it, open a run, decide its approval there, and mark it helpful or not. [The specialist guide](./docs/AGENT_SPECIALISTS.md#see-what-agents-did) says what each part means.
 - **Agents** is its own page in Mission Control. Find, create, edit, copy, archive and restore agents, choose what each one may use, and see what it will really get. Every save is reviewed first and kept as a version you can compare and restore. Cards show real run counts and an icon you can choose. Links to Library › Agents open the new page.
 - An agent can have its own model, thinking level and backup models, and limits on the cost, time and tool calls of one run. Choosing it in a chat sets the chat's model; delegated workers run on their own agent's model, unless you choose another one for the work or it would move local work to the cloud without the agent's permission. There are no limits unless you set them. [The specialist guide](./docs/AGENT_SPECIALISTS.md#choose-an-agents-model-and-run-limits) lists the settings.
 - An agent can limit its tools, its skills and its use of GoatCitadel's memory. The Gateway enforces the limits in the chat, in every worker the chat starts and in what GoatCitadel learns afterwards. A limit never adds access. [The specialist guide](./docs/AGENT_SPECIALISTS.md#limit-what-an-agent-may-use) lists the settings.
