@@ -125,6 +125,266 @@ function createHarness(overrides: Partial<MemoryConsolidationDeps> = {}) {
   return { service: new MemoryConsolidationService(deps), deps, proposed, watermarks };
 }
 
+const WAREHOUSE_DRAFTS = [
+  {
+    type: "workflow",
+    insight:
+      "Replacement parts must always be routed to the staging warehouse first for inspection before any transfer to the main warehouse.",
+    confidence: 0.95,
+  },
+  {
+    type: "decision",
+    insight:
+      "The staging warehouse is the designated first destination for all replacement parts, serving as an inspection checkpoint before main warehouse transfer.",
+    confidence: 0.94,
+  },
+];
+
+const localDefaults = async () => ({ providerId: "llamacpp", model: "Qwen", local: true });
+function completion(content: string): Awaited<ReturnType<MemoryConsolidationDeps["createChatCompletion"]>> {
+  return { choices: [{ index: 0, message: { role: "assistant", content } }] };
+}
+
+describe("local lesson deduplication", () => {
+  it("keeps one source-bound proposal for a workflow restated as a decision", async () => {
+    const sourceHash = "a".repeat(64);
+    const createChatCompletion = vi
+      .fn<MemoryConsolidationDeps["createChatCompletion"]>()
+      .mockResolvedValueOnce(completion(JSON.stringify(WAREHOUSE_DRAFTS)))
+      .mockResolvedValueOnce(completion('{"duplicates":[[0,1]]}'));
+    const { service, deps, watermarks } = createHarness({
+      createChatCompletion,
+      resolveModelDefaults: localDefaults,
+      readCanonicalSource: async ({ sessionId }) => ({ sourceHash, events: buildEvents(sessionId) }),
+      listExistingInsightsForDedup: async () => ["Private history from an earlier session."],
+    });
+    expect(await service.runConsolidation()).toMatchObject({ drafted: 2, proposed: 1, deduplicated: 1 });
+    expect(deps.proposeTraceMemoryCandidate).toHaveBeenCalledTimes(1);
+    expect(deps.proposeTraceMemoryCandidate).toHaveBeenCalledWith(
+      expect.objectContaining({
+        candidateType: "workflow",
+        proposedInsight: WAREHOUSE_DRAFTS[0]!.insight,
+        confidence: 0.95,
+        metadata: expect.objectContaining({ consolidationSource: expect.objectContaining({ sourceHash }) }),
+      }),
+      "memory-consolidation-job",
+    );
+    expect(watermarks).toHaveLength(1);
+    expect(createChatCompletion).toHaveBeenCalledTimes(2);
+    const [review, usage] = createChatCompletion.mock.calls[1]!;
+    expect(review).toMatchObject({
+      providerId: "llamacpp",
+      model: "Qwen",
+      timeoutMs: 120_000,
+      requiredRuntimeTarget: { providerId: "llamacpp", model: "Qwen" },
+      memory: { enabled: false, mode: "off" },
+    });
+    expect(JSON.parse(String(review.messages[1]?.content))).toEqual(
+      WAREHOUSE_DRAFTS.map(({ insight }, id) => ({ id, insight })),
+    );
+    expect(usage).toMatchObject({
+      callKind: "utility",
+      utilityKind: "memory_candidate_consolidation",
+      parentOperationId: createChatCompletion.mock.calls[0]![1].operationId,
+      workspaceId: "workspace-a",
+      sessionId: "s1",
+      turnId: "t1",
+    });
+    expect(usage.operationId).not.toBe(createChatCompletion.mock.calls[0]![1].operationId);
+  });
+
+  it.each([0, 1])("recognizes either existing wording without replaying history to the provider (%s)", async (id) => {
+    const createChatCompletion = vi
+      .fn<MemoryConsolidationDeps["createChatCompletion"]>()
+      .mockResolvedValueOnce(completion(JSON.stringify(WAREHOUSE_DRAFTS)))
+      .mockResolvedValueOnce(completion('{"duplicates":[[0,1]]}'));
+    const { service } = createHarness({
+      resolveModelDefaults: localDefaults,
+      createChatCompletion,
+      listExistingInsightsForDedup: async () => [WAREHOUSE_DRAFTS[id]!.insight, "Private workspace history"],
+    });
+    expect(await service.runConsolidation()).toMatchObject({ proposed: 0, deduplicated: 2 });
+    expect(JSON.stringify(createChatCompletion.mock.calls)).not.toContain("Private workspace history");
+  });
+
+  it("withholds an entire comparison containing a possible credential", async () => {
+    const drafts = [
+      ...WAREHOUSE_DRAFTS,
+      { insight: "Authorization: Bearer synthetic-test-only-abcdefghijklmnopqrstuvwxyz123456789" },
+    ];
+    const createChatCompletion = vi.fn(async () => completion(JSON.stringify(drafts)));
+    const { service } = createHarness({ createChatCompletion, resolveModelDefaults: localDefaults });
+    await service.runConsolidation();
+    expect(createChatCompletion).toHaveBeenCalledTimes(1);
+  });
+
+  it("leaves remote consolidation on its existing single call and lexical matching", async () => {
+    const createChatCompletion = vi.fn(async () => completion(JSON.stringify(WAREHOUSE_DRAFTS)));
+    const { service } = createHarness({ createChatCompletion });
+    expect(await service.runConsolidation()).toMatchObject({ proposed: 2, deduplicated: 0 });
+    expect(createChatCompletion).toHaveBeenCalledTimes(1);
+  });
+
+  it("skips an extra call for identical text and guards changes to constraints even against history", async () => {
+    const original = "Staff may transfer unopened crates to the main warehouse before 9 am.";
+    const drafts = [
+      original,
+      original,
+      original.replace("9", "8"),
+      original.replace("before", "after"),
+      original.replace("may", "may not"),
+    ];
+    const createChatCompletion = vi.fn(async () => completion(JSON.stringify(drafts.map((insight) => ({ insight })))));
+    const { service } = createHarness({
+      createChatCompletion,
+      resolveModelDefaults: localDefaults,
+      listExistingInsightsForDedup: async () => [original.replace("9", "7")],
+    });
+    expect(await service.runConsolidation()).toMatchObject({ proposed: 4, deduplicated: 1 });
+    expect(createChatCompletion).toHaveBeenCalledTimes(1);
+  });
+
+  it("preserves which action is negated despite a model vote and accepts a matching paraphrase", async () => {
+    const drafts = [
+      { type: "workflow", insight: "Do not sign invoices; archive completed records." },
+      { type: "decision", insight: "Authorize bills; never file completed documents." },
+      { type: "decision", insight: "Never sign invoices; file completed documents." },
+    ];
+    const createChatCompletion = vi
+      .fn<MemoryConsolidationDeps["createChatCompletion"]>()
+      .mockResolvedValueOnce(completion(JSON.stringify(drafts)))
+      .mockResolvedValueOnce(completion('{"duplicates":[[0,1],[0,2]]}'));
+    const { service, proposed } = createHarness({ createChatCompletion, resolveModelDefaults: localDefaults });
+    expect(await service.runConsolidation()).toMatchObject({ proposed: 2, deduplicated: 1 });
+    expect(proposed.map((item) => item.insight)).toEqual([drafts[0]!.insight, drafts[1]!.insight]);
+  });
+
+  it("keeps a reversed prohibition even when history uses exactly the same words", async () => {
+    const insight = "Sign invoices; do not archive completed records.";
+    const createChatCompletion = vi.fn(async () => completion(JSON.stringify([{ insight }])));
+    const { service } = createHarness({
+      createChatCompletion,
+      resolveModelDefaults: localDefaults,
+      listExistingInsightsForDedup: async () => ["Do not sign invoices; archive completed records."],
+    });
+    expect(await service.runConsolidation()).toMatchObject({ proposed: 1, deduplicated: 0 });
+    expect(createChatCompletion).toHaveBeenCalledTimes(1);
+  });
+
+  it("requires a direct match to a retained lesson and rejects conflicting model votes", async () => {
+    const drafts = [
+      ...WAREHOUSE_DRAFTS,
+      { insight: "Document the inspection before transferring replacement parts." },
+      { insight: WAREHOUSE_DRAFTS[0]!.insight.replace("before", "after") },
+    ];
+    const createChatCompletion = vi
+      .fn<MemoryConsolidationDeps["createChatCompletion"]>()
+      .mockResolvedValueOnce(completion(JSON.stringify(drafts)))
+      .mockResolvedValueOnce(completion('{"duplicates":[[0,1],[1,2],[0,3]]}'));
+    const { service, proposed } = createHarness({ createChatCompletion, resolveModelDefaults: localDefaults });
+    expect(await service.runConsolidation()).toMatchObject({ proposed: 3, deduplicated: 1 });
+    expect(proposed.map((p) => p.insight)).toEqual([drafts[0]!.insight, drafts[2]!.insight, drafts[3]!.insight]);
+  });
+
+  it.each([
+    '{"duplicates":[[0,1],[0,9]]}',
+    '{"duplicates":[[1,0]]}',
+    '{"duplicates":[[0,"1"]]}',
+    "bad JSON",
+    "timeout",
+  ])("keeps distinct drafts and records a redacted diagnostic on an inconclusive review (%s)", async (response) => {
+    const recordDevDiagnostic = vi.fn();
+    const createChatCompletion = vi
+      .fn<MemoryConsolidationDeps["createChatCompletion"]>()
+      .mockResolvedValueOnce(completion(JSON.stringify(WAREHOUSE_DRAFTS)))
+      .mockImplementationOnce(async () => {
+        if (response === "timeout") throw new Error("private provider error");
+        return completion(response);
+      });
+    const { service } = createHarness({
+      createChatCompletion,
+      recordDevDiagnostic,
+      resolveModelDefaults: localDefaults,
+    });
+    expect(await service.runConsolidation()).toMatchObject({ sessionsFailed: 0, proposed: 2, deduplicated: 0 });
+    expect(recordDevDiagnostic).toHaveBeenCalledWith(
+      expect.objectContaining({ event: "memory.consolidation.comparison_unavailable" }),
+    );
+    expect(JSON.stringify(recordDevDiagnostic.mock.calls)).not.toMatch(/private provider error|warehouse/);
+  });
+
+  it.each([1, 2])("revalidates the canonical source after local call %s", async (changeAt) => {
+    let calls = 0;
+    const { service, watermarks } = createHarness({
+      resolveModelDefaults: localDefaults,
+      readCanonicalSource: async ({ sessionId }) => ({
+        sourceHash: (calls >= changeAt ? "b" : "a").repeat(64),
+        events: buildEvents(sessionId),
+      }),
+      createChatCompletion: async () =>
+        completion(++calls === 1 ? JSON.stringify(WAREHOUSE_DRAFTS) : '{"duplicates":[[0,1]]}'),
+    });
+    expect((await service.runConsolidation()).proposed).toBe(0);
+    expect(calls).toBe(changeAt);
+    expect(watermarks).toEqual([]);
+  });
+
+  it("does not send drafts for comparison once autonomy is disabled", async () => {
+    let stopped = false;
+    const createChatCompletion = vi.fn(async () => {
+      stopped = true;
+      return completion(JSON.stringify(WAREHOUSE_DRAFTS));
+    });
+    const { service, watermarks } = createHarness({
+      resolveModelDefaults: localDefaults,
+      createChatCompletion,
+      isFeatureEnabled: async (flag) => flag !== "autonomyV1Disabled" || stopped,
+    });
+    expect((await service.runConsolidation()).proposed).toBe(0);
+    expect(createChatCompletion).toHaveBeenCalledTimes(1);
+    expect(watermarks).toEqual([]);
+  });
+
+  it("propagates authoritative accounting failures during comparison without writing or advancing", async () => {
+    const fault = Object.assign(new Error("settlement failed"), { name: "ModelUsageSettlementError" });
+    const createChatCompletion = vi
+      .fn<MemoryConsolidationDeps["createChatCompletion"]>()
+      .mockResolvedValueOnce(completion(JSON.stringify(WAREHOUSE_DRAFTS)))
+      .mockRejectedValueOnce(fault);
+    const { service, proposed, watermarks } = createHarness({
+      resolveModelDefaults: localDefaults,
+      createChatCompletion,
+    });
+    await expect(service.runConsolidation()).rejects.toBe(fault);
+    expect(proposed).toEqual([]);
+    expect(watermarks).toEqual([]);
+  });
+
+  it("stops before a comparison when it cannot renew the lease for a second slow call", async () => {
+    let elapsed = 0;
+    const createChatCompletion = vi.fn(async () => {
+      elapsed += 110_000;
+      return completion(JSON.stringify(WAREHOUSE_DRAFTS));
+    });
+    const { service, proposed } = createHarness({
+      createChatCompletion,
+      resolveModelDefaults: localDefaults,
+      now: () => new Date(Date.parse("2026-07-05T10:00:00Z") + elapsed),
+      claimProgress: async (_workspace, revision, leaseOwner, now, mode) =>
+        mode === "renew"
+          ? undefined
+          : {
+              revision: revision + 1,
+              leaseOwner,
+              leaseExpiresAt: new Date(Date.parse(now) + 240_000).toISOString(),
+            },
+    });
+    await expect(service.runConsolidation()).rejects.toThrow(/lease changed or expired before local review/);
+    expect(proposed).toEqual([]);
+    expect(createChatCompletion).toHaveBeenCalledTimes(1);
+  });
+});
+
 describe("MemoryConsolidationService", () => {
   it.each([true, false])("checks the lease before a third slow local review (renewed %s)", async (renewed) => {
     let time = Date.parse("2026-07-05T10:00:00.000Z");
