@@ -12,7 +12,7 @@ import { CockpitNavigationProvider } from "../../../app/CockpitNavigationProvide
 import { AgentsArea } from "../AgentsArea";
 import { agentRecord } from "../agents.test-support";
 import { activityHref, readActivityView, toFilters } from "./activity-filters";
-import { describeTotals, describeToolCall, runCost, totalCost } from "./activity-words";
+import { describeTotals, describeToolCall, runCost, runTokens, totalCost } from "./activity-words";
 
 prepareReadyDialogFixture();
 vi.mock("@goatcitadel/mission-control-shared/state/ui-preferences", () => ({
@@ -60,6 +60,7 @@ const run = (change: Partial<AgentRun> = {}): AgentRun => ({
   costMissing: false,
   inputTokens: 1_200,
   outputTokens: 80,
+  tokensMissing: false,
   toolCalls: 1,
   approvals: 1,
   ...change,
@@ -315,6 +316,8 @@ it("ignores an address it can't read, and covers a day when the clocks change", 
 
 it("words costs by what is known", () => {
   const cost = (change: Partial<AgentRun>) => runCost(run({ costUsd: undefined, ...change }));
+  expect(runTokens(run())).toBe("1,200 in, 80 out");
+  expect(runTokens(run({ tokensMissing: true }))).toBe("At least 1,200 in, 80 out");
   expect(cost({ costMissing: true })).toBe("Cost unknown");
   expect(cost({ costMissing: true, costUsd: 0.1 })).toBe("At least $0.10");
   expect(cost({ unbilled: "local" })).toBe("Ran on this computer");

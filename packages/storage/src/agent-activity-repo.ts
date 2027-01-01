@@ -333,7 +333,9 @@ function toRun(row: RunRow & UseRow): StoredAgentRun {
   const ended = AGENT_RUN_ENDED_STATUSES.includes(row.status);
   const durationMs =
     ended && row.started_at && row.finished_at ? Date.parse(row.finished_at) - Date.parse(row.started_at) : undefined;
-  const costMissing = number(row.missing) > 0 || (!calls && (row.status === "finished" || row.status === "partial"));
+  // A reply can't come from nothing, so without calls on record its use isn't known.
+  const noCalls = !calls && (row.status === "finished" || row.status === "partial");
+  const costMissing = number(row.missing) > 0 || noCalls;
   const workSessionId = row.child_session_id ?? (row.origin === "delegated" ? undefined : row.session_id);
   return {
     executionId: row.execution_id,
@@ -357,6 +359,7 @@ function toRun(row: RunRow & UseRow): StoredAgentRun {
     ...(row.input_tokens === null ? {} : { inputTokens: Number(row.input_tokens) }),
     ...(row.output_tokens === null ? {} : { outputTokens: Number(row.output_tokens) }),
     ...(row.cost_usd === null ? {} : { costUsd: Number(row.cost_usd) }),
+    tokensMissing: number(row.tokens_missing) > 0 || noCalls,
     costMissing,
     ...(!costMissing && row.cost_usd === null && number(row.covered)
       ? { unbilled: number(row.covered_local) === number(row.covered) ? ("local" as const) : ("subscription" as const) }

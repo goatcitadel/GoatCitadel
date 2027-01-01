@@ -179,6 +179,7 @@ export function agentActivityTests(open: () => DatabaseClient): void {
       durationMs: 7000,
       inputTokens: 1200,
       outputTokens: 80,
+      tokensMissing: false,
       costUsd: 0.75,
       costMissing: false,
       toolCalls: 3,
@@ -255,15 +256,24 @@ export function agentActivityTests(open: () => DatabaseClient): void {
       costMissing: false,
       unbilled: undefined,
     });
+    // One call that reported its tokens doesn't speak for the other.
+    const partly = reply("completed", { createdAt: "2020-01-01T00:00:00.000Z" });
+    call(partly.sessionId, partly.turnId, { costUsd: 0, tokens: [100, 10] });
+    call(partly.sessionId, partly.turnId, { costUsd: 0 });
+    const { inputTokens, outputTokens, tokensMissing } = repo.get(workspaceId, partly.executionId);
+    assert.deepEqual(
+      { inputTokens, outputTokens, tokensMissing },
+      { inputTokens: 100, outputTokens: 10, tokensMissing: true },
+    );
     // It failed before it called a model, so there is nothing to be missing.
     assert.equal(repo.get(workspaceId, reply("failed").executionId).costMissing, false);
     const totals = repo.readTotals({ workspaceId });
-    assert.equal(totals.runs, 7);
+    assert.equal(totals.runs, 8);
     assert.equal(totals.costUsd, 0.1);
     assert.equal(totals.costMissingRuns, 3);
     assert.equal(totals.unbilledRuns, 2);
-    assert.equal(totals.tokensMissingRuns, 2);
-    assert.equal(totals.inputTokens, 30);
+    assert.equal(totals.tokensMissingRuns, 3);
+    assert.equal(totals.inputTokens, 130);
   });
 
   it("reads a worker from its step and its own chat, second tries included", () => {

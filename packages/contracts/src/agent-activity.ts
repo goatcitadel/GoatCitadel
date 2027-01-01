@@ -55,6 +55,8 @@ export interface AgentRunRating {
 export interface AgentRunUse {
   inputTokens?: number;
   outputTokens?: number;
+  /** Some calls didn't report their tokens, so the counts are the least it used. */
+  tokensMissing: boolean;
   /** Together, what the calls with a recorded cost came to. Missing when none has one. */
   costUsd?: number;
   /** Some calls have no cost and were not covered by a subscription or a model on this computer. */

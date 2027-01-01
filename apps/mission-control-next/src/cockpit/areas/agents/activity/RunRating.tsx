@@ -4,10 +4,10 @@ import { ThumbsDown, ThumbsUp } from "lucide-react";
 import type { AgentRunDetail, AgentRunRating } from "@goatcitadel/contracts";
 import { rateAgentRun } from "@goatcitadel/mission-control-shared/api/agent-activity";
 import { Button } from "../../../ui/Button";
-import { Callout } from "../../../ui/Callout";
 import { Field } from "../../../ui/Field";
 import { cockpitInputClass } from "../../../ui/input-class";
 import { Section } from "../../../ui/Section";
+import { ActionError } from "../testing/ActionError";
 import { useTestAction } from "../testing/use-test-action";
 import { activityKeys } from "./activity-queries";
 
@@ -79,7 +79,7 @@ export function RunRating({ run, workspaceId }: { run: AgentRunDetail; workspace
             </Button>
           </>
         ) : null}
-        {action.error ? <Callout tone="error">{action.error}</Callout> : null}
+        <ActionError error={action.error} />
       </div>
     </Section>
   );

@@ -80,9 +80,13 @@ export function runCost({ costUsd, costMissing, unbilled, status }: AgentRun): s
   return status === "failed" || status === "stopped" ? "No model was used" : undefined;
 }
 
-export function runTokens({ inputTokens, outputTokens }: Pick<AgentRun, "inputTokens" | "outputTokens">): string {
+export function runTokens({
+  inputTokens,
+  outputTokens,
+  tokensMissing,
+}: Pick<AgentRun, "inputTokens" | "outputTokens"> & { tokensMissing?: boolean }): string {
   if (inputTokens === undefined && outputTokens === undefined) return "Unknown";
-  return `${inputTokens?.toLocaleString() ?? "unknown"} in, ${outputTokens?.toLocaleString() ?? "unknown"} out`;
+  return `${tokensMissing ? "At least " : ""}${inputTokens?.toLocaleString() ?? "unknown"} in, ${outputTokens?.toLocaleString() ?? "unknown"} out`;
 }
 
 const TOOL_RESULTS: Readonly<Record<AgentRunToolCall["status"], string>> = {
