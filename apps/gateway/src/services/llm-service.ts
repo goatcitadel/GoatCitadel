@@ -3591,7 +3591,8 @@ export class LlmService {
     const requestConfig = resolved.provider.request;
     const url = new URL(endpoint);
     const proxy = selectActiveProviderProxy(url.hostname, requestConfig?.proxy);
-    const dispatcher = this.resolveRequestDispatcher(url, requestConfig?.tls, proxy);
+    const freshConnection = !proxy && resolved.provider.providerId === "llamacpp" && isConfiguredLoopbackHost(url.href);
+    const dispatcher = this.resolveRequestDispatcher(url, requestConfig?.tls, proxy, freshConnection);
     const target = { url: endpoint, headers, dispatcher, proxyOrigin: readProxyOrigin(proxy) };
     const auth = requestConfig?.auth;
     if (!auth || auth.type !== "query") return target;
@@ -3605,6 +3606,7 @@ export class LlmService {
     targetUrl: URL,
     tls: LlmProviderRequestConfig["tls"],
     proxy: LlmProviderRequestConfig["proxy"],
+    freshConnection = false,
   ): Dispatcher | undefined {
     // SECURITY (Finding 4): every provider request now runs through a dispatcher
     // carrying a DNS-rebinding-safe guarded lookup — including the common case
@@ -3616,13 +3618,21 @@ export class LlmService {
       ? undefined
       : createProviderGuardedLookup(targetUrl.href, this.dnsLookup, () => this.networkAllowlist);
 
-    const cacheKey = buildRequestDispatcherCacheKey(targetUrl.origin, tls, proxy);
+    const cacheKey = buildRequestDispatcherCacheKey(targetUrl.origin, tls, proxy, freshConnection);
     const cached = this.requestDispatcherCache.get(cacheKey);
     if (cached) {
       return cached;
     }
 
-    const dispatcher = createRequestDispatcher(targetUrl, tls, proxy, this.env, this.tlsPathPolicy, guardedLookup);
+    const dispatcher = createRequestDispatcher(
+      targetUrl,
+      tls,
+      proxy,
+      this.env,
+      this.tlsPathPolicy,
+      guardedLookup,
+      freshConnection,
+    );
     if (!dispatcher) {
       return undefined;
     }
@@ -5385,7 +5395,8 @@ function createRequestDispatcher(
   proxy: LlmProviderRequestConfig["proxy"],
   env: NodeJS.ProcessEnv,
   tlsPathPolicy: LlmServiceOptions["tlsPathPolicy"],
-  guardedLookup?: ProviderDnsLookupFn,
+  guardedLookup: ProviderDnsLookupFn | undefined,
+  freshConnection: boolean,
 ): Dispatcher | undefined {
   const tlsOptions = targetUrl.protocol === "https:" ? buildRequestTlsOptions(tls, tlsPathPolicy) : undefined;
   if (proxy) {
@@ -5410,6 +5421,9 @@ function createRequestDispatcher(
   }
   return new Agent({
     connect,
+    // llama.cpp can close an idle socket while the event loop is busy. Avoid
+    // stale reuse up front: a failed POST may already have reached the model.
+    ...(freshConnection ? { pipelining: 0 } : {}),
     ...NO_TRANSPORT_TIMEOUTS,
   });
 }
@@ -5418,9 +5432,11 @@ function buildRequestDispatcherCacheKey(
   origin: string,
   tls: LlmProviderRequestConfig["tls"],
   proxy: LlmProviderRequestConfig["proxy"],
+  freshConnection: boolean,
 ): string {
   return JSON.stringify({
     origin,
+    freshConnection,
     useProxy: Boolean(proxy),
     proxyUrl: proxy?.url,
     proxyAuth: proxy?.auth ?? undefined,
