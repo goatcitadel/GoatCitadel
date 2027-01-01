@@ -8,11 +8,11 @@ import {
   updateAgentProfile,
 } from "@goatcitadel/mission-control-shared/api/operators-agents-files";
 import { useProjectAccess } from "../../../features/native-routes/projects/use-project-access";
-import { queryKeys } from "../../data/query-keys";
 import { Button } from "../../ui/Button";
 import { Callout } from "../../ui/Callout";
 import { Dialog } from "../../ui/Dialog";
 import { DisclosureSummary } from "../../ui/DisclosureSummary";
+import { agentKeys } from "./agent-keys";
 import {
   createFromSettings,
   settingsFromAgent,
@@ -81,8 +81,8 @@ export function AgentReviewDialog({
       pending.current = false;
       if (access.current()) {
         setBusy(false);
-        void client.invalidateQueries({ queryKey: queryKeys.agents() });
-        if (agent) void client.invalidateQueries({ queryKey: queryKeys.agent(agent.agentId) });
+        void client.invalidateQueries({ queryKey: agentKeys.list() });
+        if (agent) void client.invalidateQueries({ queryKey: agentKeys.one(agent.agentId) });
       }
     }
   }

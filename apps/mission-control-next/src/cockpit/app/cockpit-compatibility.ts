@@ -2,7 +2,7 @@ import type { CapabilityKind } from "@goatcitadel/contracts";
 import { readCatalogLocation } from "../areas/library/capability-catalog-route";
 import { PLUGINS_HREF } from "../areas/capabilities/plugins/plugin-links";
 import { SKILLS_HREF, skillIdFromCapabilityId, skillItemHref } from "../areas/capabilities/skills/skill-links";
-import { TOOLS_HREF, toolHref, toolNameFromCapabilityId } from "../areas/capabilities/tools/tool-links";
+import { TOOLS_HREF, toolItemHref, toolNameFromCapabilityId } from "../areas/capabilities/tools/tool-links";
 import { adaptLegacyUrl } from "../../app/legacy-route-adapter";
 import { buildAppHref, parseAppRoute } from "../../app/route-address";
 import { buildSettingsRouteHomes } from "../areas/settings/settings-route-homes";
@@ -93,7 +93,7 @@ const coworkWorkViews = new Set(["board", "tasks"]);
 /**
  * Where an old Library address for skills or tools lives now, as a Capabilities path with the query it needs, or
  * undefined for an address that stayed in the Library. A record link opens its own panel: a skill its skill, a tool
- * the group it belongs to (or the Tools tab for a tool in no group).
+ * the Tools tab, which opens the group it belongs to. Startup loads this file, so it does not look the group up itself.
  */
 function capabilitiesAddressFor(parts: readonly string[], url: URL): string | undefined {
   const section = parts[1];
@@ -109,7 +109,7 @@ function capabilitiesAddressFor(parts: readonly string[], url: URL): string | un
         : undefined;
   const { selection } = readCatalogLocation(parts.slice(1), url.search);
   if (selection?.kind === "skill") return skillItemHref(skillIdFromCapabilityId(selection.id));
-  if (selection?.kind === "tool") return toolHref(toolNameFromCapabilityId(selection.id));
+  if (selection?.kind === "tool") return toolItemHref(toolNameFromCapabilityId(selection.id));
   return undefined;
 }
 

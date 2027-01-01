@@ -15639,7 +15639,7 @@ ALTER TABLE governed_lifecycle_events
     version: 258,
     name: "agent_profile_appearance",
     sql: AGENT_PROFILE_APPEARANCE_POSTGRES_SQL,
-    integritySha256: "1630b77a0d09fa11ae475273d5685f963b907b0e73d995ae41341fcdfbf60305",
+    integritySha256: "7542bc4883d82c0ab0057487e4559309e1d85a6881c7f1ebce905f0b19c1d7d1",
   },
 ];
 

@@ -6,7 +6,6 @@ import { getGatewayApiBaseUrl } from "@goatcitadel/mission-control-shared/api/cl
 import { useSessionDraft } from "../../../features/native-routes/library/session-drafts";
 import { useCockpitRoute } from "../../app/use-cockpit-route";
 import { useCockpitTitleDetail } from "../../app/cockpit-title-detail";
-import { queryKeys } from "../../data/query-keys";
 import { cn } from "../../lib/cn";
 import { AreaHeader } from "../../ui/AreaHeader";
 import { Button } from "../../ui/Button";
@@ -16,6 +15,7 @@ import { cockpitInputClass } from "../../ui/input-class";
 import { TimeText } from "../../ui/TimeText";
 import { AgentInEffect } from "./AgentInEffect";
 import { AgentReviewDialog } from "./AgentReviewDialog";
+import { agentKeys } from "./agent-keys";
 import { agentHistoryHref, agentHref } from "./agents-links";
 import {
   AGENT_SECTIONS,
@@ -194,7 +194,7 @@ export function AgentEditor({
           setAsked(false);
           if (agent) {
             draft.acceptSaved(draftFromAgent(result), result.updatedAt, submitted);
-            client.setQueryData(queryKeys.agent(result.agentId), result);
+            client.setQueryData(agentKeys.one(result.agentId), result);
             setSavedVersion(result.revision);
           } else {
             draft.acceptSaved(EMPTY_DRAFT, undefined, submitted);

@@ -4,11 +4,11 @@ import type { AgentProfileRecord } from "@goatcitadel/contracts";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import { duplicateAgentProfile } from "@goatcitadel/mission-control-shared/api/operators-agents-files";
 import { useProjectAccess } from "../../../features/native-routes/projects/use-project-access";
-import { queryKeys } from "../../data/query-keys";
 import { Button } from "../../ui/Button";
 import { Callout } from "../../ui/Callout";
 import { Field } from "../../ui/Field";
 import { cockpitInputClass } from "../../ui/input-class";
+import { agentKeys } from "./agent-keys";
 import { suggestedRoleId } from "./agent-draft";
 
 /** Copies an agent's settings into a separate custom agent. Its history, activity and other names stay behind. */
@@ -36,7 +36,7 @@ export function DuplicateAgentForm({
     try {
       const copied = await duplicateAgentProfile(agent.agentId, { roleId, name: name.trim() });
       if (!access.current()) return;
-      await client.invalidateQueries({ queryKey: queryKeys.agents() });
+      await client.invalidateQueries({ queryKey: agentKeys.list() });
       if (access.current()) onCopied(copied);
     } catch (cause) {
       if (access.current()) setError(describeApiError(cause).summary);

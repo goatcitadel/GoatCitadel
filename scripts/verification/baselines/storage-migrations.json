@@ -3705,8 +3705,8 @@
         {
           "version": 258,
           "name": "agent_profile_appearance",
-          "definitionSha256": "56fbbdc2a87d6a4ba00d12c5d62fc3acf6a235bbf04b380bc08c0718961adb64",
-          "runtimeIntegritySha256": "1630b77a0d09fa11ae475273d5685f963b907b0e73d995ae41341fcdfbf60305"
+          "definitionSha256": "15bd884be547bfe9c4e38557286fe462dda6f906f0462141df122695fe3c7e02",
+          "runtimeIntegritySha256": "7542bc4883d82c0ab0057487e4559309e1d85a6881c7f1ebce905f0b19c1d7d1"
         }
       ]
     }

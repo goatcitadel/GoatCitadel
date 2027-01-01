@@ -16,7 +16,6 @@ import {
 import { useProjectAccess } from "../../../features/native-routes/projects/use-project-access";
 import { useCockpitRoute } from "../../app/use-cockpit-route";
 import { useCockpitTitleDetail } from "../../app/cockpit-title-detail";
-import { queryKeys } from "../../data/query-keys";
 import { AreaHeader } from "../../ui/AreaHeader";
 import { Button } from "../../ui/Button";
 import { Callout } from "../../ui/Callout";
@@ -24,6 +23,7 @@ import { Dialog } from "../../ui/Dialog";
 import { HeaderAction } from "../../ui/HeaderAction";
 import { StatusBadge } from "../../ui/StatusBadge";
 import { TimeText } from "../../ui/TimeText";
+import { agentKeys } from "./agent-keys";
 import { agentHref } from "./agents-links";
 import { agentRevisionQuery } from "./agents-queries";
 import { builtinInstructions, settingsFromAgent } from "./agent-draft";
@@ -66,7 +66,7 @@ export function AgentHistory({ agent, workspaceId }: { agent: AgentProfileRecord
   const { navigate } = useCockpitRoute();
   const { agentId } = agent;
   const query = useInfiniteQuery({
-    queryKey: queryKeys.agentRevisions(agentId),
+    queryKey: agentKeys.revisions(agentId),
     queryFn: ({ pageParam, signal }) =>
       fetchAgentRevisions(agentId, { limit: PAGE_SIZE, signal, ...(pageParam ? { before: pageParam } : {}) }),
     initialPageParam: 0,
@@ -283,14 +283,14 @@ function useRestore(agent: AgentProfileRecord, onRestored: () => void) {
     try {
       const saved = await restoreAgentRevision(agent.agentId, revision, agent.updatedAt);
       if (!access.current()) return;
-      client.setQueryData(queryKeys.agent(agent.agentId), saved);
-      void client.invalidateQueries({ queryKey: queryKeys.agents() });
-      await client.invalidateQueries({ queryKey: queryKeys.agentRevisions(agent.agentId) });
+      client.setQueryData(agentKeys.one(agent.agentId), saved);
+      void client.invalidateQueries({ queryKey: agentKeys.list() });
+      await client.invalidateQueries({ queryKey: agentKeys.revisions(agent.agentId) });
       if (access.current()) onRestored();
     } catch (cause) {
       if (access.current()) {
         setError(describeApiError(cause).summary);
-        void client.invalidateQueries({ queryKey: queryKeys.agent(agent.agentId) });
+        void client.invalidateQueries({ queryKey: agentKeys.one(agent.agentId) });
       }
     } finally {
       pending.current = false;

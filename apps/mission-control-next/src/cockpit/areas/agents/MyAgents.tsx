@@ -9,7 +9,6 @@ import {
 } from "@goatcitadel/mission-control-shared/api/operators-agents-files";
 import { plural } from "@goatcitadel/mission-control-shared/content/format";
 import { useProjectAccess } from "../../../features/native-routes/projects/use-project-access";
-import { queryKeys } from "../../data/query-keys";
 import { useConfiguredProviders } from "../../data/use-model-label";
 import { useCockpitRoute } from "../../app/use-cockpit-route";
 import { AreaHeader } from "../../ui/AreaHeader";
@@ -27,6 +26,7 @@ import { LIBRARY_SECTION_LABELS } from "../library/library-sections";
 import { AgentListItem } from "./AgentListItem";
 import { AgentToolbar } from "./AgentToolbar";
 import { DuplicateAgentForm } from "./DuplicateAgentForm";
+import { agentKeys } from "./agent-keys";
 import { agentHistoryHref, agentHref, NEW_AGENT_HREF } from "./agents-links";
 import { AGENT_LIST_LIMIT, agentListQuery } from "./agents-queries";
 import { selectAgents, type AgentListView } from "./agent-view";
@@ -170,8 +170,8 @@ function useLifecycle() {
       pending.current = false;
       if (access.current()) {
         setBusy(false);
-        void client.invalidateQueries({ queryKey: queryKeys.agents() });
-        void client.invalidateQueries({ queryKey: queryKeys.agent(agent.agentId) });
+        void client.invalidateQueries({ queryKey: agentKeys.list() });
+        void client.invalidateQueries({ queryKey: agentKeys.one(agent.agentId) });
       }
     }
   }
