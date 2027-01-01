@@ -12,6 +12,12 @@ import { createUtilityModelUsageAttribution } from "./utility-model-usage-attrib
 import { LOCAL_LEARNING_TIMEOUT_MS } from "./utility-model-routing.js";
 import { preferredEffort } from "./llm-preferred-effort.js";
 import { preferredTemperature } from "./llm-preferred-temperature.js";
+import {
+  LESSON_COMPARISON_PROMPT,
+  lessonComparisonInput,
+  lessonConstraints,
+  readLessonMatches,
+} from "./memory-lesson-dedup.js";
 import { isAuthoritativeModelUsageAccountingError } from "@goatcitadel/gateway-core";
 import { createHash, randomUUID } from "node:crypto";
 import type { ConsolidationSourceExclusion } from "@goatcitadel/storage";
@@ -32,8 +38,8 @@ import {
 //   - autonomyV1Disabled must be OFF (master autonomy kill switch)
 // Drafting goes through the prompt-runner model-defaults chokepoint, so it
 // automatically rides the cheap utility tier once utilityModelRoutingV1Enabled
-// lands. Dedup is lexical (token Jaccard) in v1; embedding-based dedup is a
-// tracked follow-up.
+// lands. Local routes can also compare the meaning of drafts from the same
+// source window. Historical workspace text is never sent for comparison.
 
 export const MEMORY_CONSOLIDATION_WATERMARK_SETTING_KEY = "memory_consolidation_watermark_v1";
 
@@ -114,6 +120,7 @@ interface DraftedCandidate {
   sessionId: string;
   turnId?: string;
   sourceBinding?: ConsolidationSourceBinding;
+  equivalentInsights?: string[];
 }
 
 export class MemoryConsolidationService {
@@ -206,7 +213,7 @@ export class MemoryConsolidationService {
         const sessions = pickSessions(qualifying, MAX_SESSIONS_PER_RUN - summary.sessionsSampled);
         summary.scannedTurns += traces.length;
         summary.qualifyingTurns += qualifying.length;
-        const seenInsights = (await this.deps.listExistingInsightsForDedup(workspaceId)).map(tokenizeInsight);
+        const seenInsights = (await this.deps.listExistingInsightsForDedup(workspaceId)).map(indexInsight);
         const processedTurnIds = new Set<string>();
         for (const session of sessions) {
           if (summary.sourceWindowsSampled >= MAX_SOURCE_WINDOWS_PER_RUN || summary.proposed >= MAX_CANDIDATES_PER_RUN)
@@ -276,6 +283,7 @@ export class MemoryConsolidationService {
               break;
             }
             let allCandidatesProcessed = true;
+            const windowStart = seenInsights.length;
             for (const candidate of drafted) {
               if (summary.proposed >= MAX_CANDIDATES_PER_RUN) {
                 allCandidatesProcessed = false;
@@ -293,8 +301,18 @@ export class MemoryConsolidationService {
                 allCandidatesProcessed = false;
                 break;
               }
-              const tokens = tokenizeInsight(candidate.insight);
-              if (seenInsights.some((existing) => jaccardSimilarity(existing, tokens) >= SIMILARITY_SKIP_THRESHOLD)) {
+              const entry = indexInsight(candidate.insight);
+              const duplicate = seenInsights.some((previous, position) => {
+                if (localReview) {
+                  // Either wording may already be pending. Require an actual match, never a chain of votes.
+                  if (previous.insight === entry.insight || candidate.equivalentInsights?.includes(previous.insight))
+                    return true;
+                  // Within this window a local comparison takes precedence over word overlap.
+                  if (position >= windowStart || previous.constraints !== entry.constraints) return false;
+                }
+                return jaccardSimilarity(previous.tokens, entry.tokens) >= SIMILARITY_SKIP_THRESHOLD;
+              });
+              if (duplicate) {
                 summary.deduplicated += 1;
                 continue;
               }
@@ -315,7 +333,7 @@ export class MemoryConsolidationService {
                 },
                 "memory-consolidation-job",
               );
-              seenInsights.push(tokens);
+              seenInsights.push(entry);
               summary.proposed += 1;
             }
             if (allCandidatesProcessed) for (const trace of window) processedTurnIds.add(trace.turnId);
@@ -367,6 +385,8 @@ export class MemoryConsolidationService {
     const turnId = traces.length === 1 ? traces[0]?.turnId : undefined;
     const defaults = await this.deps.resolveModelDefaults();
     await beforeReview(defaults.local === true);
+    const operationId = `memory-consolidation:${encodeURIComponent(watermark)}:${encodeURIComponent(sessionId)}:${binding?.sourceHash ?? createHash("sha256").update(digest).digest("hex")}`;
+    const lineage = { workspaceId, sessionId, ...(turnId ? { turnId } : {}), agentId: "memory-consolidator" };
     const completion = await this.deps.createChatCompletion(
       {
         providerId: defaults.providerId,
@@ -381,27 +401,77 @@ export class MemoryConsolidationService {
         max_tokens: 900,
       },
       createUtilityModelUsageAttribution({
-        operationId: `memory-consolidation:${encodeURIComponent(watermark)}:${encodeURIComponent(sessionId)}:${binding?.sourceHash ?? createHash("sha256").update(digest).digest("hex")}`,
+        operationId,
         utilityKind: "memory_candidate_consolidation",
         requestedProviderId: defaults.providerId,
         requestedModelId: defaults.model,
-        lineage: {
-          workspaceId,
-          sessionId,
-          ...(turnId ? { turnId } : {}),
-          agentId: "memory-consolidator",
-        },
+        lineage,
       }),
     );
     const rawContent = completion.choices?.[0]
       ? (completion.choices[0] as { message?: { content?: string } }).message?.content
       : undefined;
-    return parseDraftedCandidates(typeof rawContent === "string" ? rawContent : "", sessionId, turnId).map(
-      (candidate) => ({
-        ...candidate,
-        ...(binding ? { sourceBinding: binding } : {}),
-      }),
-    );
+    const drafts: DraftedCandidate[] = parseDraftedCandidates(
+      typeof rawContent === "string" ? rawContent : "",
+      sessionId,
+      turnId,
+    ).map((candidate) => ({
+      ...candidate,
+      ...(binding ? { sourceBinding: binding } : {}),
+    }));
+    const { providerId, model } = defaults;
+    if (!defaults.local || !providerId || !model) return drafts;
+    const input = lessonComparisonInput(drafts);
+    if (
+      !input ||
+      !(await this.learningEnabled()) ||
+      !(await this.workSource.isEligibleSession(sessionId, workspaceId)) ||
+      (binding && !(await this.workSource.hasCurrentBinding(binding)))
+    )
+      return drafts;
+
+    // Renew outside the optional review's error handler. A lost claim must stop the run.
+    await beforeReview(true);
+    let matches: Map<number, string[]> | undefined;
+    try {
+      const response = await this.deps.createChatCompletion(
+        {
+          providerId,
+          model,
+          requiredRuntimeTarget: { providerId, model },
+          timeoutMs: LOCAL_LEARNING_TIMEOUT_MS,
+          memory: { enabled: false, mode: "off" },
+          messages: [
+            { role: "system", content: LESSON_COMPARISON_PROMPT },
+            { role: "user", content: input },
+          ],
+          ...preferredTemperature(0),
+          ...preferredEffort("low"),
+          max_tokens: 128,
+        },
+        createUtilityModelUsageAttribution({
+          operationId: `memory-consolidation-dedup:${createHash("sha256").update(operationId).update(input).digest("hex")}`,
+          // The Gateway meters this utility kind and rechecks the consolidation gates at dispatch.
+          utilityKind: "memory_candidate_consolidation",
+          requestedProviderId: providerId,
+          requestedModelId: model,
+          lineage: { ...lineage, parentOperationId: operationId },
+        }),
+      );
+      matches = readLessonMatches(response, drafts);
+    } catch (error) {
+      if (isAuthoritativeModelUsageAccountingError(error)) throw error;
+    }
+    if (!matches) {
+      this.reportRunIssue({
+        event: "memory.consolidation.comparison_unavailable",
+        message: "Local comparison was inconclusive. Distinct drafts remain available for manual review.",
+        context: { workspaceId, sessionId },
+      });
+      return drafts;
+    }
+    for (const [id, equivalents] of matches) drafts[id]!.equivalentInsights = equivalents;
+    return drafts;
   }
 
   private async learningEnabled(): Promise<boolean> {
@@ -497,6 +567,10 @@ export function parseDraftedCandidates(content: string, sessionId: string, turnI
     drafted.push({ candidateType, insight, confidence, sessionId, turnId });
   }
   return drafted;
+}
+
+function indexInsight(insight: string) {
+  return { insight, tokens: tokenizeInsight(insight), constraints: lessonConstraints(insight) };
 }
 
 export function tokenizeInsight(text: string): Set<string> {
