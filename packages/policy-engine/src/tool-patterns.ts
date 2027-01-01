@@ -1,8 +1,6 @@
 const MAX_PATTERN_LENGTH = 512;
 const MAX_TOOL_NAME_LENGTH = 512;
-const MAX_PATTERN_CACHE_ENTRIES = 1_000;
-
-const patternCache = new Map<string, RegExp>();
+const LINE_BREAK = /[\n\r\u2028\u2029]/u;
 
 export function matchesToolPattern(pattern: string, toolName: string): boolean {
   const trimmed = pattern.trim();
@@ -16,13 +14,7 @@ export function matchesToolPattern(pattern: string, toolName: string): boolean {
   if (!trimmed.includes("*")) {
     return trimmed === name;
   }
-  let regex = getCachedPattern(trimmed);
-  if (!regex) {
-    const escaped = trimmed.replace(/[|\\{}()[\]^$+?.]/g, "\\$&").replace(/\*/g, ".*");
-    regex = new RegExp(`^${escaped}$`);
-    cachePattern(trimmed, regex);
-  }
-  return regex.test(name);
+  return matchesWildcards(trimmed, name);
 }
 
 export function matchesAnyToolPattern(values: Iterable<string>, toolName: string): boolean {
@@ -34,21 +26,20 @@ export function matchesAnyToolPattern(values: Iterable<string>, toolName: string
   return false;
 }
 
-function getCachedPattern(pattern: string): RegExp | undefined {
-  const regex = patternCache.get(pattern);
-  if (regex) {
-    patternCache.delete(pattern);
-    patternCache.set(pattern, regex);
+/**
+ * Finds each fixed part in order, from left to right. A regular expression would try every split again, and a pattern
+ * full of `*` can come from an imported file.
+ */
+function matchesWildcards(pattern: string, name: string): boolean {
+  if (LINE_BREAK.test(name)) return false;
+  const [first, ...rest] = pattern.split("*") as [string, ...string[]];
+  const last = rest.at(-1) ?? "";
+  if (!name.startsWith(first)) return false;
+  let position = first.length;
+  for (const part of rest.slice(0, -1)) {
+    const found = name.indexOf(part, position);
+    if (found < 0) return false;
+    position = found + part.length;
   }
-  return regex;
-}
-
-function cachePattern(pattern: string, regex: RegExp): void {
-  if (patternCache.size >= MAX_PATTERN_CACHE_ENTRIES) {
-    const oldest = patternCache.keys().next().value;
-    if (typeof oldest === "string") {
-      patternCache.delete(oldest);
-    }
-  }
-  patternCache.set(pattern, regex);
+  return name.length - last.length >= position && name.endsWith(last);
 }

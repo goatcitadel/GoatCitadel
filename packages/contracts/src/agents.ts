@@ -68,6 +68,8 @@ export interface AgentProfileRecord {
 }
 
 export interface AgentProfileCreateInput {
+  /** Started from an agent file. Only the version's history shows it. */
+  imported?: true;
   specialist?: AgentSpecialist;
   access?: AgentAccessInput;
   model?: AgentModel;

@@ -57,6 +57,13 @@ export function checkAgentText({
   }
 }
 
+/** For settings that come from a file or a model. Nobody here wrote them, so every text gets both checks. */
+export function findUnsafeSetting(settings: object): string | undefined {
+  return textsIn(settings)
+    .map(findUnsafeAgentText)
+    .find((problem) => problem !== undefined);
+}
+
 function textsIn(value: unknown): string[] {
   if (typeof value === "string") return [value];
   if (typeof value !== "object" || value === null) return [];

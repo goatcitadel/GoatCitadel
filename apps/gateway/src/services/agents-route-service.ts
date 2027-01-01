@@ -164,9 +164,13 @@ export function createAgentsRoutePort(deps: AgentsRoutePortDependencies): Agents
       });
       return agent;
     },
-    createAgentProfile: async (input: AgentProfileCreateInput, actorId?: string): Promise<AgentProfileRecord> => {
+    createAgentProfile: async (
+      { imported, ...input }: AgentProfileCreateInput,
+      actorId?: string,
+    ): Promise<AgentProfileRecord> => {
       await checkSettings(input);
-      return announceCreated(await deps.storage.agentProfiles.create(input, undefined, { source: "created", actorId }));
+      const source = imported ? "imported" : "created";
+      return announceCreated(await deps.storage.agentProfiles.create(input, undefined, { source, actorId }));
     },
     duplicateAgentProfile: async (
       agentId: string,

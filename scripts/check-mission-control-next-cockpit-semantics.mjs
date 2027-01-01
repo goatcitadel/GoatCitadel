@@ -91,7 +91,8 @@ const cockpitRoot = path.join(repoRoot, "apps", "mission-control-next", "src", "
 // it changed elsewhere (+4, after the old Library agent pages went). Its loading lines and secondary reads are silent.
 // 955: Agents › Testing announces how a running test stands, and why a run, a step on it, a saved test, a saved test's
 // removal or a model's opinion didn't work (+6). Its out-of-date note follows polling and is silent.
-export const LIVE_REGION_BUDGET = 955;
+// 953: one shared line says why an action in Testing, Templates, import, export or drafting didn't work (-2).
+export const LIVE_REGION_BUDGET = 953;
 
 const NON_LIVE_PRIMITIVES = ["ui/EmptyState.tsx", "ui/Callout.tsx"];
 const BANNED_PREFIXES = /["'`>](Problem|Attention|Information|Error): /;

@@ -1,17 +1,42 @@
 import type { ChatSendMessageRequest } from "@goatcitadel/contracts";
+import { AgentSharingService } from "./agent-sharing-service.js";
 import { AgentTestService } from "./agent-test-service.js";
 import { createAgentsRouteService, type AgentsRoutePort, type AgentsRouteService } from "./agents-route-service.js";
 import { deleteChatSession, updateChatSessionPrefs, type ChatSessionDependencies } from "./chat-session-service.js";
 import type { GatewayRouteCompositionPort } from "./gateway-route-composition-port.js";
 
-/** Everything the agent routes use: the saved agents, and the tests that compare them. */
-export type AgentAreaRouteService = AgentsRouteService & { tests: AgentTestService };
+interface AgentAreaServices {
+  tests: AgentTestService;
+  sharing: AgentSharingService;
+}
+/** Everything the agent routes use: the saved agents, the tests that compare them, and files and drafts. */
+export type AgentAreaRouteService = AgentsRouteService & AgentAreaServices;
 /** The async boundary check pairs a `…RouteService` with the `…RoutePort` beside it. */
 type AgentAreaRoutePort = AgentsRoutePort;
-export type AgentAreaRouteDependencies = AgentAreaRoutePort & { tests: AgentTestService };
+export type AgentAreaRouteDependencies = AgentAreaRoutePort & AgentAreaServices;
 
-export function createAgentAreaRouteService({ tests, ...agents }: AgentAreaRouteDependencies): AgentAreaRouteService {
-  return { ...createAgentsRouteService(agents), tests };
+export function createAgentAreaRouteService({
+  tests,
+  sharing,
+  ...agents
+}: AgentAreaRouteDependencies): AgentAreaRouteService {
+  return { ...createAgentsRouteService(agents), tests, sharing };
+}
+
+/** Connects agent files and drafts to the saved agents, this installation's catalog and the ordinary model path. */
+export function createAgentSharingForGateway(
+  gateway: Pick<
+    GatewayRouteCompositionPort,
+    "storage" | "llmService" | "normalizeWorkspaceId" | "capabilitySystemService" | "createChatCompletion"
+  >,
+): AgentSharingService {
+  return new AgentSharingService({
+    profiles: gateway.storage.agentProfiles,
+    llm: gateway.llmService,
+    normalizeWorkspaceId: (workspaceId) => gateway.normalizeWorkspaceId(workspaceId),
+    listCapabilities: () => gateway.capabilitySystemService.listCatalog("inspectable"),
+    complete: (request, attribution) => gateway.createChatCompletion(request, attribution),
+  });
 }
 
 /** Connects agent tests to the ordinary Chat path. */

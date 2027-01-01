@@ -54,6 +54,7 @@ const presetDefaultsSchema = z.object({
 });
 
 const createSchema = z.object({
+  imported: z.literal(true).optional(),
   specialist: AgentSpecialistSchema.optional(),
   access: AgentAccessSchema.optional(),
   model: AgentModelSchema.optional(),

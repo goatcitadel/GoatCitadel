@@ -20,13 +20,64 @@ Suppose an update has to preserve offline data. The same release question should
 ## Edit and delegate
 
 1. In Cockpit, open **Agents**. Search by name or task. Open an agent or choose **New agent**.
-2. A new agent needs a name, a title and a short description. Its permanent ID comes from the name unless you type one under **Search words and ID**. Start from scratch, from a built-in role or with a copy of one of your agents. Starting from a role copies its shipped instructions and switches on no tools or skills. Later changes to the role do not replace the copy.
+2. A new agent needs a name, a title and a short description. Its permanent ID comes from the name unless you type one under **Search words and ID**. [Describe it](#describe-an-agent), start from a [template](#start-from-a-template) or from scratch, copy one of your agents, or [import a file](#move-an-agent-between-installations). Nothing is saved until you choose **Create agent** in the review.
 3. In **Instructions**, fill in all five fields. Give a specific decision or artifact in **What it returns** and describe what to report if evidence or access is missing. **See what the model gets** shows the text a chat adds for this agent.
 4. Choose **Review and save**. The review lists each change and the version it will save. An agent applies across workspaces on this installation. Keep credentials and private data out. The selected provider can receive the instructions and each assigned step retains a copy.
 5. In a Chat with a completed turn, open **Inspect → Conversation → Subagents and coding delegates**. On narrow screens, open **What ran** on a completed turn and select **Conversation**. Supervised delegation and resumable runs must be available. **Manual only** lets you request a plan without receiving automatic suggestions. Choose **Specialist for this plan**, then **Suggest delegation**. The objective comes from the current draft or latest user message. Open **Review specialist instructions** and check the objective and role before choosing **Approve delegation**. **Dismiss plan** cancels the proposal without starting work.
 6. **Use the built-in instructions** replaces the draft instructions for a built-in role. Clear all five fields to remove a custom agent's instructions. Both require saving. Archiving removes the profile from active selection. Chat leaves an archived role out of the plans it suggests and says so. If none of its suggested roles is active, **Ask before delegating** answers directly. A plan, command or goal that names an archived role is refused until you restore it. Restoring brings its saved guidance back.
 
 If the agent is changed somewhere else first, nothing is saved and your draft stays. **Keep my changes** puts the fields you edited on top of the newest version, for you to review again. **Discard my changes** loads the newest version.
+
+## Start from a template
+
+**Agents → Templates** lists 16 ways of working: the eight built-in roles, and eight more such as Technical Writer and Data Analyst. **Use** opens the editor for a new agent with the instructions filled in.
+
+- A template fills in text and an icon. It switches on no tools, skills, accounts or model.
+- Your agent is a copy. Later changes to a built-in role don't replace it.
+- The eight extra templates are new. Their answers haven't been compared with Goatherder on its own, so [test](#test-agents-side-by-side) one before you rely on it.
+
+## Describe an agent
+
+**New agent → Describe it** sends your description to one model and shows the draft it returns. **Continue with this draft** opens it in the editor. Nothing is saved before the review there.
+
+- It uses your default model unless you choose another. No backup model is tried. The draft names the model that wrote it, and what it cost when that is known.
+- The model gets no tools and no saved memories. Wards on chat models and your daily spending limit apply.
+- The draft is text and an icon. It can't ask for tools, skills or a model.
+- GoatCitadel doesn't save or log the description. The model's provider receives it, so leave out private details. A description that looks as if it holds a credential isn't sent.
+
+## Move an agent between installations
+
+**Export**, in an agent's menu and its editor, saves the last saved version as one JSON file. **Import** on **My Agents** reads one, shows what it holds and opens it in the editor as a new agent.
+
+The file holds the agent's name, title, summary, specialties, aliases, suggested tools, icon, instructions, model, limits and its tool, skill and memory restrictions. It leaves out:
+
+- credentials
+- saved memories
+- tool permissions and approvals
+- activity, feedback and test results
+- earlier versions
+- the composer preset
+- the permission to move work from a local model to a cloud model
+
+It does hold everything you wrote in those settings. Export stops if it finds text that looks like a credential, but that check can miss one. Read the instructions before you share the file.
+
+When you import:
+
+- The Gateway refuses a file over 256 KB, with unknown fields, from a newer format, changed since it was exported, or with text that looks like a credential or tries to get around approvals.
+- The file carries a SHA-256 of its contents. That finds damage and careless edits. It doesn't show who made the file, because anyone can calculate a new one. Import files from people you trust, and read the instructions.
+- Restrictions in a file only narrow what the agent may use. Nothing in it grants, installs or switches on anything.
+- Models, tools and skills that aren't available here are listed. You decide whether to add them or change the agent.
+- The review shows the permanent ID. If it is taken, the agent gets a free one. You can change it before you save.
+- Lists are edited as text with commas. A specialty or alias that itself holds a comma becomes two.
+- **History** marks the first version as **Imported from a file**.
+
+The **Imported** tab is something else: a catalog of agent definitions from a Git repository, which you approve one by one.
+
+| Request | Result |
+| --- | --- |
+| `GET /api/v1/agents/:agentId/export` | The file. |
+| `POST /api/v1/agents/import/review` with `content` | The checked settings, what is missing and a free ID. Saves nothing. |
+| `POST /api/v1/agents/draft` with `description` | A draft from one model call. Saves nothing. |
 
 ## Check whether the roles behave differently
 

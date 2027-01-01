@@ -1,5 +1,5 @@
 import { useRef, useState } from "react";
-import { Plus } from "lucide-react";
+import { Plus, Upload } from "lucide-react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AgentProfileRecord } from "@goatcitadel/contracts";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
@@ -27,8 +27,16 @@ import { AgentListItem } from "./AgentListItem";
 import { AgentToolbar } from "./AgentToolbar";
 import { DuplicateAgentForm } from "./DuplicateAgentForm";
 import { agentKeys } from "./agent-keys";
-import { agentHistoryHref, agentHref, NEW_AGENT_HREF, TESTING_HREF } from "./agents-links";
+import {
+  agentHistoryHref,
+  agentHref,
+  IMPORT_AGENT_HREF,
+  NEW_AGENT_HREF,
+  TEMPLATES_HREF,
+  TESTING_HREF,
+} from "./agents-links";
 import { AGENT_LIST_LIMIT, agentListQuery } from "./agents-queries";
+import { ExportAgentDialog } from "./templates/ExportAgentDialog";
 import { savedCandidate, useTestSetup, withCandidate } from "./testing/test-setup";
 import { selectAgents, type AgentListView } from "./agent-view";
 
@@ -45,7 +53,10 @@ export function MyAgents({
   const query = useQuery(agentListQuery());
   const providers = useConfiguredProviders();
   const [copying, setCopying] = useState<AgentProfileRecord>();
-  const copied = useRef<string>(undefined);
+  const [exporting, setExporting] = useState<AgentProfileRecord>();
+  const used = useRef<string>(undefined);
+  // The menu item that opened a dialog is gone by now, so focus goes back to the menu's button.
+  const menuButton = () => document.querySelector<HTMLElement>(`[data-agent-menu="${CSS.escape(used.current ?? "")}"]`);
   const lifecycle = useLifecycle();
   const test = useTestSetup(workspaceId);
   const agents = query.data?.items ?? [];
@@ -59,6 +70,7 @@ export function MyAgents({
         description="Agents that work their own way, with their own model, skills and tools. They can never do more than you already allow."
         actions={
           <>
+            <HeaderAction icon={Upload} label="Import" onClick={() => navigate(IMPORT_AGENT_HREF)} />
             <HeaderAction
               icon={Plus}
               label="New agent"
@@ -96,8 +108,12 @@ export function MyAgents({
               }}
               onHistory={({ agentId }) => navigate(agentHistoryHref(agentId))}
               onDuplicate={(agent) => {
-                copied.current = agent.agentId;
+                used.current = agent.agentId;
                 setCopying(agent);
+              }}
+              onExport={(agent) => {
+                used.current = agent.agentId;
+                setExporting(agent);
               }}
               onArchive={(target) => void lifecycle.change(target)}
             />
@@ -143,8 +159,7 @@ export function MyAgents({
         onOpenChange={(open) => {
           if (!open) setCopying(undefined);
         }}
-        // The menu item that opened this is gone by now, so focus goes back to the menu's button.
-        getReturnFocus={() => document.querySelector(`[data-agent-menu="${CSS.escape(copied.current ?? "")}"]`)}
+        getReturnFocus={menuButton}
         title={`Copy ${copying?.name ?? "agent"}`}
       >
         {copying ? (
@@ -158,6 +173,9 @@ export function MyAgents({
           />
         ) : null}
       </Dialog>
+      {exporting ? (
+        <ExportAgentDialog agent={exporting} getReturnFocus={menuButton} onClose={() => setExporting(undefined)} />
+      ) : null}
     </>
   );
 }
@@ -229,9 +247,12 @@ function NothingShown({
       title="No custom agents yet"
       description="Your built-in agents are ready to use. Make your own when you want a different way of working, model or set of tools."
       action={
-        <Button variant="primary" onClick={() => navigate(NEW_AGENT_HREF)}>
-          New agent
-        </Button>
+        <span className="flex flex-wrap justify-center gap-2">
+          <Button variant="primary" onClick={() => navigate(NEW_AGENT_HREF)}>
+            New agent
+          </Button>
+          <Button onClick={() => navigate(TEMPLATES_HREF)}>Browse templates</Button>
+        </span>
       }
     />
   ) : (

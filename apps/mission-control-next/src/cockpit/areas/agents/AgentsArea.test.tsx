@@ -194,13 +194,12 @@ it("says why an agent with settings it can't read has nothing in effect", async 
   expect(api.fetchAgentRuntimePreview).not.toHaveBeenCalled();
 });
 
-it("creates an agent from a role without giving it tools, then opens it", async () => {
+it("creates an agent from a template without giving it tools, then opens it", async () => {
   vi.mocked(api.createAgentProfile).mockImplementation(async (input) =>
     agentRecord({ ...(input as object), agentId: "made", revision: 1 }),
   );
-  await open("/agents?view=create");
-  await click("Start from a built-in role");
-  await click("Continue");
+  await open("/agents?view=templates");
+  await click("Use Architect");
   await type("Name", "My Architect");
   await click("Review and create");
   await click("Create agent");
@@ -211,7 +210,7 @@ it("creates an agent from a role without giving it tools, then opens it", async 
 });
 
 it("asks for the missing basics instead of opening the review", async () => {
-  await open("/agents?view=create");
+  await open("/agents?view=create&start=scratch");
   await click("Continue");
   await click("Review and create");
   await see("Give the agent a name.");
