@@ -13,23 +13,24 @@ import { isCatalogListAddress, readCatalogLocation } from "./capability-catalog-
 import { ScriptsArea } from "../scripts/ScriptsArea";
 import { EmptyState } from "../../ui/EmptyState";
 import { NativeOwnerLink } from "../../ui/NativeOwnerLink";
-import { LibraryAgentsWorkspace } from "./LibraryAgentsWorkspace";
+import { AGENTS_HREF } from "../agents/agents-links";
 import { LibraryKnowledgeWorkspace } from "./LibraryKnowledgeWorkspace";
 import { LibraryCommunications } from "./LibraryCommunications";
 import { LibraryCurator } from "./LibraryCurator";
 import { LibraryJourney } from "./LibraryJourney";
 import { LIBRARY_SECTION_LABELS } from "./library-sections";
 
-const NATIVE_SECTIONS = ["agents", "knowledge", "communications", "curator", "journey", "prompt-packs"] as const;
+const NATIVE_SECTIONS = ["knowledge", "communications", "curator", "journey", "prompt-packs"] as const;
 type NativeSection = (typeof NATIVE_SECTIONS)[number];
 
-/** Library's five tabs. Files also holds artifacts, notes and scripts; Agents also holds the suggested items. */
-const TABS = (["files", "memory", "knowledge", "agents", "communications"] as const).map((section) => ({
+/** Library's four tabs. Files also holds artifacts, notes and scripts. */
+const TABS = (["files", "memory", "knowledge", "communications"] as const).map((section) => ({
   id: section,
   label: LIBRARY_SECTION_LABELS[section],
   href: `/library/${section}?shell=cockpit`,
 }));
-const AGENTS_TAB = TABS.find((tab) => tab.id === "agents");
+/** The suggested items and the prompt packs are listed on the Agents page, so they lead back to it. */
+const AGENTS_PAGE = { id: "agents", label: "Agents", href: AGENTS_HREF };
 
 export function LibraryArea({ accessRevision }: { accessRevision?: number }) {
   const route = useCockpitRoute();
@@ -64,7 +65,7 @@ export function LibraryArea({ accessRevision }: { accessRevision?: number }) {
   const promptPacks = nativeSection === "prompt-packs";
   const current =
     catalog || promptPacks
-      ? "agents"
+      ? ""
       : scripts || kind === "artifacts" || kind === "notes"
         ? "files"
         : (nativeSection ?? kind ?? "");
@@ -73,7 +74,7 @@ export function LibraryArea({ accessRevision }: { accessRevision?: number }) {
       label="Library sections"
       tabs={TABS}
       current={current}
-      parent={catalog || promptPacks ? AGENTS_TAB : undefined}
+      parent={catalog || promptPacks ? AGENTS_PAGE : undefined}
       navigate={(href) => route.navigate(href)}
     >
       <div className="flex h-full min-h-0 flex-col">
@@ -98,8 +99,6 @@ export function LibraryArea({ accessRevision }: { accessRevision?: number }) {
           </div>
         ) : scripts ? (
           <ScriptsArea key={accessRevision} />
-        ) : nativeSection === "agents" ? (
-          <LibraryAgentsWorkspace key={workspaceId} workspaceId={workspaceId} />
         ) : nativeSection === "knowledge" ? (
           <LibraryKnowledgeWorkspace key={workspaceId} workspaceId={workspaceId} />
         ) : nativeSection === "communications" ? (

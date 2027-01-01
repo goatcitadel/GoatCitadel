@@ -1,3 +1,4 @@
+import { AGENTS_TABS } from "../areas/agents/agents-links";
 import { CAPABILITIES_TABS } from "../areas/capabilities/capabilities-tabs";
 import { CONVERTED_SETUP_CHANNELS } from "../areas/chat/channel-setup/channel-picker-model";
 import { LIBRARY_SECTION_LABELS } from "../areas/library/library-sections";
@@ -25,6 +26,7 @@ const page = (label: string, href: string, terms = "", aliases?: string): Search
 
 const AREA_TERMS: Partial<Record<string, string>> = {
   inbox: "attention decisions",
+  agents: "specialists roles profiles assistants",
   capabilities: "skills plugins connectors tools mcp integrations apps install",
   system: "health diagnostics status operations",
 };
@@ -47,6 +49,7 @@ const LIBRARY_SECTION_PATHS: Readonly<Record<string, string>> = {
 const PAGE_SEARCH_ENTRIES: readonly SearchEntry[] = [
   ...SYSTEM_VIEWS.map((view) => page(`System › ${view.label}`, view.path)),
   ...WORK_VIEWS.map((view) => page(`Work › ${view.label}`, view.href)),
+  ...AGENTS_TABS.map((tab) => page(`Agents › ${tab.label}`, tab.href)),
   ...CAPABILITIES_TABS.map((tab) => page(`Capabilities › ${tab.label}`, tab.href)),
   ...Object.entries(LIBRARY_SECTION_LABELS).map(([section, label]) =>
     page(`Library › ${label}`, LIBRARY_SECTION_PATHS[section] ?? `/library/${section}`),

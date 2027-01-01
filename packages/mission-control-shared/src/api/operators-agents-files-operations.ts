@@ -2,8 +2,12 @@ import type { FileTemplate } from "./operators-agents-files.js";
 import type {
   AgentProfileArchiveInput,
   AgentProfileCreateInput,
+  AgentProfileDuplicateInput,
   AgentProfileRecord,
   AgentProfileUpdateInput,
+  AgentRevisionPage,
+  AgentRevisionRecord,
+  AgentRuntimePreview,
 } from "@goatcitadel/contracts";
 
 import type { OperatorsResponse } from "./types.js";
@@ -30,6 +34,55 @@ export async function updateAgentProfile(agentId: string, input: AgentProfileUpd
   return request<AgentProfileRecord>(`/api/v1/agents/${encodeURIComponent(agentId)}`, {
     method: "PATCH",
     body: JSON.stringify(input),
+  });
+}
+
+export async function duplicateAgentProfile(
+  agentId: string,
+  input: AgentProfileDuplicateInput,
+): Promise<AgentProfileRecord> {
+  return request<AgentProfileRecord>(`/api/v1/agents/${encodeURIComponent(agentId)}/duplicate`, {
+    method: "POST",
+    body: JSON.stringify(input),
+  });
+}
+
+/** What a new message would get from the saved agent now, and the settings that don't apply, with why. */
+export async function fetchAgentRuntimePreview(
+  agentId: string,
+  options: { signal?: AbortSignal } = {},
+): Promise<AgentRuntimePreview> {
+  return request<AgentRuntimePreview>(`/api/v1/agents/${encodeURIComponent(agentId)}/effective`, options);
+}
+
+export async function fetchAgentRevisions(
+  agentId: string,
+  options: { before?: number; limit?: number; signal?: AbortSignal } = {},
+): Promise<AgentRevisionPage> {
+  const query = new URLSearchParams({ limit: String(options.limit ?? 50) });
+  if (options.before !== undefined) query.set("before", String(options.before));
+  return request<AgentRevisionPage>(`/api/v1/agents/${encodeURIComponent(agentId)}/revisions?${query}`, {
+    signal: options.signal,
+  });
+}
+
+export async function fetchAgentRevision(
+  agentId: string,
+  revision: number,
+  options: { signal?: AbortSignal } = {},
+): Promise<AgentRevisionRecord> {
+  return request<AgentRevisionRecord>(`/api/v1/agents/${encodeURIComponent(agentId)}/revisions/${revision}`, options);
+}
+
+/** Puts an earlier version back as a new one. Refused when the agent changed since `expectedUpdatedAt`. */
+export async function restoreAgentRevision(
+  agentId: string,
+  revision: number,
+  expectedUpdatedAt: string,
+): Promise<AgentProfileRecord> {
+  return request<AgentProfileRecord>(`/api/v1/agents/${encodeURIComponent(agentId)}/revisions/${revision}/restore`, {
+    method: "POST",
+    body: JSON.stringify({ expectedUpdatedAt }),
   });
 }
 

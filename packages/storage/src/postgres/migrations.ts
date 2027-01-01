@@ -10,6 +10,7 @@ import { CHAT_GOAL_RUN_POSTGRES_SQL } from "../chat-goal-run-schema.js";
 import { CHAT_WORK_CLAIM_POSTGRES_SQL } from "../chat-work-claim-schema.js";
 import {
   AGENT_PROFILE_ACCESS_POSTGRES_SQL,
+  AGENT_PROFILE_APPEARANCE_POSTGRES_SQL,
   AGENT_PROFILE_MODEL_LIMITS_POSTGRES_SQL,
   AGENT_PROFILE_REVISION_POSTGRES_SQL,
 } from "../agent-profile-revision-schema.js";
@@ -15633,6 +15634,12 @@ ALTER TABLE governed_lifecycle_events
     name: "agent_profile_model_limits",
     sql: AGENT_PROFILE_MODEL_LIMITS_POSTGRES_SQL,
     integritySha256: "5d63b426dc5c75e6140ea8448ef3432abc7a15f1fb1eb3055b562b25cb862eff",
+  },
+  {
+    version: 258,
+    name: "agent_profile_appearance",
+    sql: AGENT_PROFILE_APPEARANCE_POSTGRES_SQL,
+    integritySha256: "7542bc4883d82c0ab0057487e4559309e1d85a6881c7f1ebce905f0b19c1d7d1",
   },
 ];
 

@@ -129,7 +129,7 @@ describe("Cockpit compatibility coverage", () => {
     "/work/runs/a%2Fb",
     "/system/activity",
     "/library/knowledge",
-    "/library/agents?view=catalog",
+    "/agents?view=catalog",
     "/library/communications?workspaceId=w#compose",
     "/system/browser-sessions?sessionId=s%2F1",
     "/system/repairs",
@@ -413,7 +413,7 @@ describe("the Library skills and tools addresses", () => {
       kind: "classic",
     });
   });
-  it("sends a Library tool record to its group, or to Tools when it has none", () => {
+  it("sends a Library tool record to Tools, which opens its group", () => {
     // `fs.read` is a Files tool, `shell.exec` a Shell and code tool: the id is `tool:<name>`.
     expect(
       resolveCockpitCompatibility(
@@ -422,19 +422,19 @@ describe("the Library skills and tools addresses", () => {
           { kind: "tool", capabilityId: "tool:fs.read" },
         ) + "#details",
       ),
-    ).toEqual({ kind: "native", href: "/capabilities/tools?shell=cockpit&item=group%3Afiles" });
+    ).toEqual({ kind: "native", href: "/capabilities/tools?shell=cockpit&item=tool%3Afs.read" });
     expect(resolveCockpitCompatibility("/library/tool/tool%3Ashell.exec?workspaceId=w")).toEqual({
       kind: "native",
-      href: "/capabilities/tools?workspaceId=w&item=group%3Ashell_and_code",
+      href: "/capabilities/tools?workspaceId=w&item=tool%3Ashell.exec",
     });
     // An id without the `tool:` prefix is a tool name too.
     expect(resolveCockpitCompatibility("/library/tool/fs.write?workspaceId=w")).toEqual({
       kind: "native",
-      href: "/capabilities/tools?workspaceId=w&item=group%3Afiles",
+      href: "/capabilities/tools?workspaceId=w&item=tool%3Afs.write",
     });
     expect(resolveCockpitCompatibility("/library/tool/tool%3Ano-such-tool-anywhere?workspaceId=w#x")).toEqual({
       kind: "native",
-      href: "/capabilities/tools?workspaceId=w",
+      href: "/capabilities/tools?workspaceId=w&item=tool%3Ano-such-tool-anywhere",
     });
     expect(resolveCockpitCompatibility("/library/tool/tool%3Aread?shell=classic")).toMatchObject({
       kind: "classic",
@@ -471,14 +471,14 @@ describe("the Library tools address", () => {
   it("does not widen to other Library tools paths", () => {
     expect(resolveCockpitCompatibility("/library/tools/extra")).toEqual({ kind: "missing" });
   });
-  it("sends the one-tool record links to the tool's group", () => {
+  it("sends the one-tool record links to the tool", () => {
     const href = catalogHref(
       { search: "", kind: "all", status: "all", trust: "all" },
       { kind: "tool", capabilityId: "fs.write" },
     );
     expect(resolveCockpitCompatibility(href)).toEqual({
       kind: "native",
-      href: "/capabilities/tools?shell=cockpit&item=group%3Afiles",
+      href: "/capabilities/tools?shell=cockpit&item=tool%3Afs.write",
     });
   });
 });

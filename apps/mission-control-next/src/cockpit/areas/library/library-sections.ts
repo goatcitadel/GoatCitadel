@@ -6,7 +6,6 @@ export const LIBRARY_SECTION_LABELS = {
   files: "Files",
   artifacts: "Artifacts",
   scripts: "Scripts",
-  agents: "Agents",
   knowledge: "Knowledge",
   communications: "Mail",
   curator: "Skill curator",

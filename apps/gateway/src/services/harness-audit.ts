@@ -67,7 +67,7 @@ export function buildHarnessAuditReport(input: BuildHarnessAuditInput): HarnessA
       status: statusForScore(58 + Math.min(candidateEntries.length, 4) * 5 + Math.min(proposalEntries.length, 4) * 4),
       rationale:
         "Cowork, specialist candidates, and capability proposals already give GoatCitadel a native routing story.",
-      nativeDestination: "Chat / Library › Agents",
+      nativeDestination: "Chat / Agents",
       evidence: [
         `${candidateEntries.length} candidate capabilities in the inspectable catalog`,
         `${proposalEntries.length} inspectable proposals`,
@@ -86,7 +86,7 @@ export function buildHarnessAuditReport(input: BuildHarnessAuditInput): HarnessA
         64 + Math.min(importedSkills.length, 3) * 3 + Math.min(input.improvementReportCount, 6) * 2,
       ),
       rationale: "Skill lifecycle, import provenance, and weekly replay artifacts already persist in native stores.",
-      nativeDestination: "System › Improvement (/system/improvement) / Library › Agents",
+      nativeDestination: "System › Improvement (/system/improvement) / Agents",
       evidence: [
         `${importedSkills.length} repo-managed imported skills`,
         `${input.improvementReportCount} weekly improvement reports`,
@@ -152,7 +152,7 @@ export function buildHarnessAuditReport(input: BuildHarnessAuditInput): HarnessA
           Math.min(sleepingSkills.length, 4) * 2,
       ),
       rationale: "Operators can progressively disclose power instead of inheriting an opaque harness meta-system.",
-      nativeDestination: "Library › Agents / Inbox",
+      nativeDestination: "Agents / Inbox",
       evidence: [
         `${enabledSkills.length} directly callable skills`,
         `${sleepingSkills.length} guarded skills available for stronger matches`,

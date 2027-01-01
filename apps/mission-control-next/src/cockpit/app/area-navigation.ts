@@ -1,6 +1,7 @@
 import {
   Activity,
   Blocks,
+  Bot,
   Folder,
   Inbox,
   LayoutGrid,
@@ -33,6 +34,7 @@ export const PRIMARY_DESTINATIONS = [
 ] as const;
 
 export const MORE_DESTINATIONS = [
+  destination("agents", Bot),
   destination("library", Library),
   destination("capabilities", Blocks),
   destination("system", Activity),

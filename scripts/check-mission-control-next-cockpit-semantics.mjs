@@ -87,7 +87,9 @@ const cockpitRoot = path.join(repoRoot, "apps", "mission-control-next", "src", "
 // full output announces why it couldn't be read or saved as a file (+2).
 // 943: a project's code review announces how it is going and how it ended, and why a step with it failed (+2).
 // 945: a skill's tests announce how they stand after a run, that suggestions came, and why something didn't work (+2).
-export const LIVE_REGION_BUDGET = 945;
+// 949: the Agents area announces that an agent was saved, copied or archived, why it wasn't, what to fix first, and that
+// it changed elsewhere (+4, after the old Library agent pages went). Its loading lines and secondary reads are silent.
+export const LIVE_REGION_BUDGET = 949;
 
 const NON_LIVE_PRIMITIVES = ["ui/EmptyState.tsx", "ui/Callout.tsx"];
 const BANNED_PREFIXES = /["'`>](Problem|Attention|Information|Error): /;

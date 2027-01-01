@@ -188,7 +188,7 @@ export function CitadelCouncilSettings({ citadelId }: { citadelId: string }) {
             Review seat removal
           </Button>
           <NativeOwnerLink
-            href={`/library/agents?${agentParameters}${hash}`}
+            href={`/agents?${agentParameters}${hash}`}
             scope={[citadelId, c.selectedSeat?.assignmentId, c.selectedSeat?.agentId]}
           >
             Open agent catalog
