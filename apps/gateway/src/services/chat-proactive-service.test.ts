@@ -1417,6 +1417,27 @@ describe("ChatProactiveService", () => {
     expect(actions.map((action) => action.status)).toEqual(["executed"]);
   });
 
+  it("runs no action for a chat whose agent can't be used", async () => {
+    const { service, state, storage, invokeTool } = createHarness();
+    vi.spyOn(storage.chatSessionPrefs, "get").mockResolvedValue({ agentId: "deleted" });
+    vi.spyOn(
+      service as unknown as { planProactiveActions: (sessionId: string) => Promise<unknown> },
+      "planProactiveActions",
+    ).mockResolvedValue({
+      confidence: 0.8,
+      reasoningSummary: "Inspect current time.",
+      actions: [{ kind: "tool", toolName: "time.now", args: { timezone: "UTC" } }],
+    });
+    const started = await service.triggerChatSessionProactive(state.session.sessionId, {
+      source: "manual",
+      operatorId: "operator-1",
+    });
+    await service
+      .executeDurableProactiveTickRun(state.durableRuns.get(started.linkedDurableRunId!)!)
+      .catch(() => undefined);
+    expect(invokeTool).not.toHaveBeenCalled();
+  });
+
   it("uses the resolved policy context unchanged when resolveToolPolicyContext IS wired", async () => {
     // The wired path must be untouched by the fail-closed fallback: whatever the
     // host's resolveToolPolicyContext returns is what invokeTool receives.
@@ -1835,6 +1856,7 @@ function createStorage(state: HarnessState) {
   const mutationKey = (input: { routePath: string; idempotencyKey: string; actorScope?: string }) =>
     `${input.routePath}:${input.idempotencyKey}:${input.actorScope ?? ""}`;
   return {
+    agentProfiles: { find: async () => undefined },
     db: {
       dialect: "sqlite" as const,
       prepare: (sql: string) => createStatement(sql, state),
@@ -2332,7 +2354,10 @@ function createStorage(state: HarnessState) {
           ),
         ),
     },
-    chatSessionPrefs: { ensure: (sessionId: string) => ({ mode: state.modes.get(sessionId) ?? "chat" }) },
+    chatSessionPrefs: {
+      get: async (_sessionId: string): Promise<{ agentId?: string }> => ({}),
+      ensure: (sessionId: string) => ({ mode: state.modes.get(sessionId) ?? "chat" }),
+    },
     chatSessionMeta: { ensure: (sessionId: string) => state.metas.get(sessionId) ?? { workspaceId: "default" } },
     chatTurnTraces: { findByUserMessageId: () => undefined },
     chatMessages: { list: (sessionId: string) => state.messages.get(sessionId) ?? [] },

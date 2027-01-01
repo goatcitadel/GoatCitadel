@@ -107,6 +107,7 @@ function runtime(input: {
   allowance?: { limitUsd: number; spentUsd: number };
   sessionTokensKnown?: boolean;
   sessionTokenHardCap?: number;
+  dailyUsdHardCap?: number;
   spendingStop?: string;
 }) {
   const known = { complete: input.sessionTokensKnown ?? true };
@@ -145,7 +146,10 @@ function runtime(input: {
     }),
     memoryEnabled: () => true,
     readDailySpendingStop: async () => input.spendingStop,
-    readBudgets: () => ({ dailyUsdHardCap: 50, sessionTokenHardCap: input.sessionTokenHardCap ?? 1_000_000 }),
+    readBudgets: () => ({
+      dailyUsdHardCap: input.dailyUsdHardCap ?? 50,
+      sessionTokenHardCap: input.sessionTokenHardCap ?? 1_000_000,
+    }),
     readAutomaticBudget: async () => ({
       utcDay: "2026-12-22",
       reservedUsd: 0,
@@ -244,6 +248,15 @@ it("tells an allowance that is used up for today from one that can never cover a
   expect(none.budget).toEqual({ state: "blocked", reasonCode: "budget_exhausted" });
   expect(learningCanWait(none)).toBe(false);
 });
+it("distinguishes spent daily funds from a reservation larger than the entire daily cap", async () => {
+  const used = await runtime({ model: PRICED, dailyUsdHardCap: 1 }).resolve(chat, { passive: true });
+  expect(used.budget.reasonCode).toBe("background_budget_exhausted");
+  expect(learningCanWait(used)).toBe(true);
+  const impossible = await runtime({ model: PRICED, dailyUsdHardCap: 0.00000001 }).resolve(chat, { passive: true });
+  expect(impossible.budget.reasonCode).toBe("budget_exhausted");
+  expect(learningCanWait(impossible)).toBe(false);
+});
+
 it("waits for tomorrow, and says why in Settings, once the daily spending limit is reached", async () => {
   const stopped = runtime({ model: PRICED, spendingStop: "Today's spending limit is reached." });
   const readiness = await stopped.resolve(chat);

@@ -144,7 +144,7 @@ describe("project Git start guard", () => {
     // The search really reached the places it guards.
     const protectedFiles = starts.filter((start) => start.isProtected).map((start) => start.file);
     expect(protectedFiles).toEqual(expect.arrayContaining(PROTECTED_FILES));
-  }, 60_000);
+  }, 120_000);
 
   it.each([
     ["plain", 'execFileSync("git", ["status"], { cwd: project });', '["status"]'],

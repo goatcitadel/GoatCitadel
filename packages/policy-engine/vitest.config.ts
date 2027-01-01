@@ -33,7 +33,16 @@ export default defineConfig({
     projects: [
       ...browserSuites.map((file, index) => ({
         extends: true as const,
-        test: { name: file.split("/").at(-1), include: [file], sequence: { groupOrder: index } },
+        test: {
+          name: file.split("/").at(-1),
+          include: [file],
+          sequence: { groupOrder: index },
+          // Windows can take tens of seconds to release a Chromium profile.
+          // Keep teardown bounded but let its named cleanup step fail first.
+          ...(process.platform === "win32" && /\/(computer-actions|errand-browser)\.test\.ts$/u.test(file)
+            ? { testTimeout: 30_000, hookTimeout: 95_000 }
+            : {}),
+        },
       })),
       {
         extends: true,

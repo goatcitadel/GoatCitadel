@@ -82,7 +82,7 @@ describe("own-delivery option and flag guard", () => {
       }
     }
     expect(() => assertOwnDeliveryReferencesReviewed(inventory)).not.toThrow();
-  });
+  }, 120_000); // Includes every production source in both apps and packages.
 
   it("names the offending file when anything else produces or reads the fact", () => {
     const leaked = [

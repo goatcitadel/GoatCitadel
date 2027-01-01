@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type {
   ApprovalCreateInput,
   ApprovalRequest,
@@ -39,9 +39,12 @@ import { createSqliteAsyncStorage, Storage } from "@goatcitadel/storage";
 import { CapabilitySystemService, __internal } from "./capability-system-service.js";
 import { resolveCandidateLifecycleWorkspace } from "./capability-candidate-lifecycle-scope.js";
 import { CapabilityScopeResolver } from "./capability-scope-resolver.js";
-import { resolveChatRuntimeSkillSelection } from "./chat-skill-selection-runtime.js";
+import { resolveChatRuntimeSkillSelection, type AgentSkillChoice } from "./chat-skill-selection-runtime.js";
 import { WorkspaceTurnSkills } from "./workspace-turn-skills.js";
 import type { CapabilityRuntimeConfig } from "../config.js";
+import { MIGRATED_SNAPSHOT_WARMUP_TIMEOUT_MS, warmSqliteSchemaTemplate } from "./migrated-snapshot.test-support.js";
+
+beforeAll(warmSqliteSchemaTemplate, MIGRATED_SNAPSHOT_WARMUP_TIMEOUT_MS);
 
 const tempRoots: string[] = [];
 const storageCleanups: Array<() => void | Promise<void>> = [];
@@ -7746,7 +7749,7 @@ describe("workspace skill choices in turns", () => {
       isDisabled: () => false,
     });
     const turnSkills = new WorkspaceTurnSkills(harness.service, { resolver, resolveCitadelId: async () => "personal" });
-    const select = (explicitSkills: string[], workspaceId?: string) =>
+    const select = (explicitSkills: string[], workspaceId?: string, agent?: AgentSkillChoice) =>
       resolveChatRuntimeSkillSelection(
         {
           getSkillActivationPolicy: async () => ({
@@ -7761,6 +7764,8 @@ describe("workspace skill choices in turns", () => {
         { text: "Draft the notes for this week.", explicitSkills },
         false,
         workspaceId,
+        undefined,
+        agent,
       );
     return { harness, turnSkills, selfAuthored, select };
   }
@@ -7785,6 +7790,21 @@ describe("workspace skill choices in turns", () => {
     expect(skillIds(selection.selected)).toEqual(chosen);
     // Operator views stay install-wide.
     expect(skillIds(await harness.service.listSkills())).toEqual(["bundled:alpha", "bundled:beta"]);
+  });
+
+  it("loads only the skills an agent allows, and says which named one it left out", async () => {
+    const { select } = await fixture([]);
+    const ceiling = { version: 1, layers: [{ source: "agent:a@1", skills: ["bundled:beta"] }] };
+    const named = await select(["bundled:alpha"], WORKSPACE, { ceiling });
+    expect(named.selected).toEqual([]);
+    expect(named.blocked).toContainEqual(expect.objectContaining({ reason: "skill_not_in_agent_list" }));
+
+    const always = await select([], WORKSPACE, { ceiling, alwaysSkills: ["bundled:beta", "bundled:alpha"] });
+    expect(skillIds(always.selected)).toEqual(["bundled:beta"]);
+    expect(always.selected[0]?.requiresConfirmation).toBe(false);
+
+    const damaged = await select(["bundled:beta"], WORKSPACE, { ceiling: "damaged" });
+    expect(damaged.selected).toEqual([]);
   });
 
   it("follows the Citadel's choices when the workspace inherits them", async () => {

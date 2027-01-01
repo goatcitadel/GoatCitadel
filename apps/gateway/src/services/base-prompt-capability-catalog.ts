@@ -9,6 +9,7 @@
  * through the step's real tool list.
  */
 
+import type { AgentToolCeiling } from "@goatcitadel/contracts";
 import type {
   ChatMode,
   ChatSessionPrefsRecord,
@@ -32,6 +33,8 @@ export interface BasePromptCatalogScope {
   mode: ChatMode;
   /** The admitted turn the prompt is for, so tools only the owner's own turn may use are described correctly. */
   turnId?: string;
+  /** The turn's agent limits, so the prompt lists only what its agent may use. */
+  agentCeiling?: AgentToolCeiling;
 }
 
 export type BasePromptToolAccessProbe = (request: ToolAccessEvaluateRequest) => Promise<ToolAccessEvaluateResponse>;

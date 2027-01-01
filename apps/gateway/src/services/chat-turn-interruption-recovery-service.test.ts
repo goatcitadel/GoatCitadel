@@ -667,6 +667,7 @@ describe("reconcileInterruptedChatTurns", () => {
       chatToolRuns: asyncStorage.chatToolRuns,
       chatTurnRecovery: asyncStorage.chatTurnRecovery,
       chatSessionPrefs: asyncStorage.chatSessionPrefs,
+      agentProfiles: asyncStorage.agentProfiles,
       chatSessionBranchState: asyncStorage.chatSessionBranchState,
       chatMessages: asyncStorage.chatMessages,
       chatStreamEvents: asyncStorage.chatStreamEvents,

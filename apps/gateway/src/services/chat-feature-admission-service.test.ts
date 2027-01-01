@@ -14,6 +14,7 @@ import { resolveCallableSkillSelection } from "./callable-skill-activation.js";
 import { captureSkillContentIntegritySync } from "./skill-content-integrity.js";
 import {
   renderAdmittedSkillInstructions,
+  renderSkippedSkills,
   resolveChatFeatureAdmission,
   type ChatFeatureAdmissionHost,
 } from "./chat-feature-admission-service.js";
@@ -270,6 +271,25 @@ describe("fresh Chat feature skill admission", () => {
       expect(h.resolveSkills).toHaveBeenCalledTimes(2);
     },
   );
+
+  it("passes the limits a request arrived with to skill selection, and tells the model what it went without", async () => {
+    const h = await harness();
+    const agentCeiling = { version: 1, layers: [{ source: "agent:lead@1", skills: [] }] };
+    const req = request();
+    req.admission.admittedRequest = { content: "Use reports", policyContext: { agentCeiling } } as never;
+    const decision = await h.resolveSkills("Use reports");
+    decision.selected.splice(0);
+    decision.blocked.push({ skill: "reports", reason: "skill_not_in_agent_list" });
+    h.resolveSkills.mockResolvedValueOnce(decision);
+    const binding = await resolveChatFeatureAdmission(h.host, req);
+    expect(h.resolveSkills).toHaveBeenLastCalledWith("Use reports", "workspace", "session", {
+      ceiling: agentCeiling,
+      alwaysSkills: [],
+    });
+    expect(binding?.references.skippedSkills).toEqual([{ skill: "reports", reason: "not_in_agent_list" }]);
+    expect(renderSkippedSkills(binding!.references)).toContain('"reports"');
+    expect(renderSkippedSkills({ version: "chat.turn.feature-references.v1" })).toBeUndefined();
+  });
 
   it("replays admitted evidence without recomputing selection and rejects hash disagreement", async () => {
     const h = await harness();

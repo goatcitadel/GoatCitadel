@@ -26,6 +26,8 @@ import type {
 } from "@goatcitadel/contracts";
 import {
   CHAT_TURN_ACTIVE_STATUSES,
+  DURABLE_LEASE_HEARTBEAT_MS,
+  DURABLE_LEASE_TTL_MS,
   canonicalJsonString,
   isChatTurnTerminalStatus,
   isDurableRunTerminal,
@@ -187,18 +189,12 @@ function readBoundedPayloadId(payload: Record<string, unknown>, key: string): st
   return normalized && normalized.length <= 200 ? normalized : undefined;
 }
 
-// The lease must survive sustained event-loop starvation: a single native
-// browser navigation or repo-wide search can stall the loop for 60-90s on a
-// loaded workstation, and a 15s TTL caused the reaper to fail healthy runs at
-// checkpoint run_started while their turns completed normally.
-const DURABLE_LEASE_TTL_MS = 120_000;
 const DURABLE_WORKER_POLL_MIN_MS = 750;
 const DURABLE_WORKER_POLL_JITTER_MS = 500;
 /** How often a worker pass reads every finished run for unfinished follow-up work, not only the recent ones. */
 const DURABLE_FULL_SWEEP_INTERVAL_MS = 30_000;
 /** Between full sweeps, how far back a pass looks. Writing a pending marker also updates its run. */
 const DURABLE_RECENT_SWEEP_WINDOW_MS = 5 * 60_000;
-const DURABLE_LEASE_HEARTBEAT_MS = 5_000;
 /** A run reclaimed this often without settling is crash-looping its worker: finalize it instead of requeueing it again. */
 const DURABLE_LEASE_RECLAIM_LIMIT = 8;
 const DETACHED_WATCHER_NOTIFICATION_BATCH_SIZE = 100;

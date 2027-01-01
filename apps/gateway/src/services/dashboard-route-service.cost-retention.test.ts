@@ -1,9 +1,12 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { Storage } from "@goatcitadel/storage";
 import { createDashboardRoutePort } from "./dashboard-route-service.js";
+import { MIGRATED_SNAPSHOT_WARMUP_TIMEOUT_MS, warmSqliteSchemaTemplate } from "./migrated-snapshot.test-support.js";
+
+beforeAll(warmSqliteSchemaTemplate, MIGRATED_SNAPSHOT_WARMUP_TIMEOUT_MS);
 
 const storages: Storage[] = [];
 const roots: string[] = [];

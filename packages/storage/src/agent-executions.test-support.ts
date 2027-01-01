@@ -2,6 +2,7 @@ import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { it } from "node:test";
 import { BUILTIN_AGENT_PROFILES, type AgentReference, type FrozenChatAgent } from "@goatcitadel/contracts";
+import { AgentProfileRepository } from "./agent-profile-repo.js";
 import { ChatDelegationRunRepository } from "./chat-delegation-run-repo.js";
 import { ChatDelegationStepRepository } from "./chat-delegation-step-repo.js";
 import { ChatSessionLifecycleRepository } from "./chat-session-lifecycle-repo.js";
@@ -84,6 +85,8 @@ export function agentExecutionTests(open: () => DatabaseClient): void {
   it("records a Chat turn's agent version once, with the turn's own references", () => {
     const db = open();
     const sessionId = newChat(db);
+    const usage = () => new AgentProfileRepository(db).readUsage().find((entry) => entry.agentId === qa.agentId);
+    const before = usage()?.runs ?? 0;
     const { repo, input, turnId } = admit(db, sessionId);
     const bound = repo.bindFeatureReferences({ ...input, references: { version, agent } });
     assert.deepEqual(repo.bindFeatureReferences({ ...input, references: { version, agent } }), bound);
@@ -91,6 +94,8 @@ export function agentExecutionTests(open: () => DatabaseClient): void {
     assert.deepEqual(executions(db, sessionId), [
       { ...recorded, execution_id: `turn:${turnId}`, origin: "chat", turn_id: turnId, step_id: null },
     ]);
+    assert.equal(usage()?.runs, before + 1);
+    assert.ok(usage()?.lastRunAt);
   });
 
   it("records nothing for a turn without an agent, or one that was refused", () => {
@@ -126,6 +131,8 @@ export function agentExecutionTests(open: () => DatabaseClient): void {
       },
     });
     assert.deepEqual(Object.keys(step.instructionSnapshot!), ["specialist"]);
+    assert.deepEqual(steps.findAgent(stepId), reference);
+    assert.equal(steps.findAgent("another-step"), undefined);
     assert.deepEqual(executions(db, sessionId), [
       { ...recorded, execution_id: `step:${stepId}`, origin: "delegated", turn_id: null, step_id: stepId },
     ]);

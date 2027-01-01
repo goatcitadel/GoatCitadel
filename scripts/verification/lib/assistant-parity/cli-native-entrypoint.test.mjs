@@ -18,6 +18,18 @@ for (const rejectRelabel of [true, false])
     async () => {
       const root = await fs.mkdtemp(path.join(os.tmpdir(), "gc-parity-cli-"));
       try {
+        // Exercise the real CLI and its Git fingerprint on a bounded local
+        // fixture. Scanning every product file twice can exhaust the CLI
+        // deadline before the supervised action is even dispatched.
+        const checkout = path.join(root, "checkout");
+        await promisify(execFile)(
+          "git",
+          ["clone", "--quiet", "--local", "--shared", "--no-checkout", "--no-tags", "--", process.cwd(), checkout],
+          { windowsHide: true, timeout: 10000 },
+        );
+        await fs.mkdir(path.join(checkout, "apps"));
+        const source = "export const controlled = true;\n";
+        await fs.writeFile(path.join(checkout, "apps", "controlled.mjs"), source);
         const products = Object.fromEntries(
           ["goatcitadel", "openclaw", "hermes"].map((product) => [
             product,
@@ -107,7 +119,7 @@ export async function createReviewedNativeSessions({providerConfig,root}){
           await promisify(execFile)(
             process.execPath,
             [
-              "scripts/verification/assistant-parity-proof.mjs",
+              path.resolve("scripts/verification/assistant-parity-proof.mjs"),
               "--mode",
               "live",
               "--split",
@@ -123,13 +135,17 @@ export async function createReviewedNativeSessions({providerConfig,root}){
               "--output-root",
               report,
             ],
-            { cwd: process.cwd(), windowsHide: true, timeout: 100000, maxBuffer: 1024 * 1024 },
+            { cwd: checkout, windowsHide: true, timeout: 100000, maxBuffer: 1024 * 1024 },
           );
         } catch (error) {
           failure = error;
         }
+        if (failure?.killed) throw failure;
         if (rejectRelabel) assert.ok(failure, "Controlled component evidence must never pass a live native comparison");
         else assert.equal(failure, undefined, failure?.stderr);
+        assert.deepEqual(JSON.parse(await fs.readFile(path.join(report, "source-files.json"), "utf8")), [
+          { path: "apps/controlled.mjs", sha256: sha256(source) },
+        ]);
         const dispatchedRows = (
           await fs.readFile(marker, "utf8").catch((error) => {
             throw new Error(`The supervised action did not run: ${failure?.stderr ?? failure?.message}`, {

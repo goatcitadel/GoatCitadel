@@ -1,4 +1,6 @@
+import { turnMaySaveMemory } from "@goatcitadel/contracts";
 import { createHash } from "node:crypto";
+import { isNonActionableExchange } from "./non-actionable-exchange.js";
 import {
   ConflictError,
   FeatureDisabledError,
@@ -32,7 +34,7 @@ import {
   type GeneralChatPostCommitStageCommitOptions,
   type GeneralChatPostCommitStageIdentity,
 } from "./chat-post-commit-effect-receipt.js";
-import { learningCanWait } from "./background-learning-readiness.js";
+import { learningBudgetExhausted, learningCanWait } from "./background-learning-readiness.js";
 import type { CommitmentClassifierService } from "./gateway/commitment-classifier-service.js";
 import { IDEMPOTENT_REALTIME_ENVELOPE_KEY } from "./realtime-event-service.js";
 
@@ -40,7 +42,8 @@ const BACKGROUND_REVIEW_TURNS_SINCE_SETTING_PREFIX = "background_review_turns_si
 const BACKGROUND_REVIEW_TURN_INTERVAL = 5;
 const BACKGROUND_REVIEW_WARM_START_VALUE = BACKGROUND_REVIEW_TURN_INTERVAL - 1;
 
-export type ChatPostCommitEffectStoragePort = Pick<Storage, "systemSettings"> & ChatPostCommitEffectReceiptStoragePort;
+export type ChatPostCommitEffectStoragePort = Pick<Storage, "systemSettings" | "chatTurnTraces"> &
+  ChatPostCommitEffectReceiptStoragePort;
 
 export interface ChatPostCommitPredispatchAuthorityInput {
   authority: ChatPostCommitEffectAuthorityContext;
@@ -59,10 +62,13 @@ interface ChatPostCommitEffectServiceBaseDeps {
   readonly storage: ChatPostCommitEffectStoragePort;
   readonly commitmentClassifier: CommitmentClassifierService;
   readonly backgroundReview: BackgroundReviewService;
-  resolveBackgroundLearningReadiness(input: {
-    workspaceId: string;
-    sessionId: string;
-  }): Promise<BackgroundLearningReadiness>;
+  resolveBackgroundLearningReadiness(
+    input: {
+      workspaceId: string;
+      sessionId: string;
+    },
+    options?: { passive?: boolean },
+  ): Promise<BackgroundLearningReadiness>;
   enqueueLearningReview?(
     input: Omit<LearningReviewSource, "sourceHash"> & { kind?: "review" | "maintenance"; due: boolean },
   ): Promise<{ jobId?: string; disposition: "queued" | "deduplicated" | "disabled" }>;
@@ -114,6 +120,7 @@ type EligibilityAwareEffectInput = GeneralChatPostCommitDurableEffectExecutionIn
 const NOT_THE_OPERATORS_TURN: ReadonlySet<string> = new Set([
   "autonomous_turn",
   "autonomy_disabled",
+  "turn_memory_not_saved",
   "delegated_child",
   "eval_integrity",
   "frozen_eligibility_invalid",
@@ -188,6 +195,10 @@ export class ChatPostCommitEffectService {
       return await this.commitResult(identity, context, eligibility.result);
     }
 
+    // Retain the fenced terminal receipt even on replay of a previously queued child.
+    if (isNonActionableExchange(input.userText, input.assistantText)) {
+      return await this.commitResult(identity, context, { status: "skipped", reason: "non_actionable_exchange" });
+    }
     const classifications = await this.deps.commitmentClassifier.classifyTurnForCommitments({
       sessionId: input.sessionId,
       workspaceId: input.workspaceId,
@@ -258,9 +269,8 @@ export class ChatPostCommitEffectService {
       return await this.commitResult(evidenceIdentity, context, { status: "skipped", reason: "delegated_child" });
     }
     const readiness = await this.readLearningReadiness(input);
-    if (!this.learningIsAdmitted(readiness)) {
-      return await this.commitResult(evidenceIdentity, context, { status: "skipped", reason: "learning_not_ready" });
-    }
+    const blocked = this.learningBlock(readiness);
+    if (blocked) return await this.commitResult(evidenceIdentity, context, blocked);
 
     const counter =
       existingCounter ??
@@ -279,9 +289,8 @@ export class ChatPostCommitEffectService {
       return readGeneralChatPostCommitStageResult(counter);
     }
     if (this.queuesLearning()) {
-      const current = await this.readLearningReadiness(input);
-      if (!this.learningIsAdmitted(current))
-        return await this.commitResult(evidenceIdentity, context, { status: "skipped", reason: "learning_not_ready" });
+      const currentBlock = this.learningBlock(await this.readLearningReadiness(input));
+      if (currentBlock) return await this.commitResult(evidenceIdentity, context, currentBlock);
       const authority = this.resolveAuthority(context);
       if (!authority) throw new Error("Queued learning requires canonical parent authority.");
       const queued = await this.commitStage(
@@ -388,8 +397,10 @@ export class ChatPostCommitEffectService {
     if (input.delegatedChild)
       return await this.commitResult(identity, context, { status: "skipped", reason: "delegated_child" });
     const evaluateMaintenance = this.deps.evaluateGovernedMemoryMaintenance;
-    if (!evaluateMaintenance || !(await this.readLearningReadiness(input)).canEvaluateMaintenance)
+    if (!evaluateMaintenance)
       return await this.commitResult(identity, context, { status: "skipped", reason: "learning_not_ready" });
+    const blocked = this.learningBlock(await this.readLearningReadiness(input), true);
+    if (blocked) return await this.commitResult(identity, context, blocked);
     const authority = this.resolveAuthority(context);
     if (!authority) throw new Error("Governed maintenance requires canonical parent authority.");
     const committed = await this.commitStage(
@@ -429,7 +440,8 @@ export class ChatPostCommitEffectService {
     if ("autonomous" in input && input.autonomous) {
       return { eligible: false, result: { status: "skipped", reason: "autonomous_turn" } };
     }
-    if (!frozen.autonomyEnabledAtParentSettlement || (await this.deps.isAutonomyDisabled())) {
+    const { deps } = this;
+    if (!frozen.autonomyEnabledAtParentSettlement || (await deps.isAutonomyDisabled())) {
       return { eligible: false, result: { status: "skipped", reason: "autonomy_disabled" } };
     }
     if (frozen.evalIntegrityTurn || !frozen.humanSession) {
@@ -437,6 +449,10 @@ export class ChatPostCommitEffectService {
         eligible: false,
         result: { status: "skipped", reason: frozen.evalIntegrityTurn ? "eval_integrity" : "non_human_session" },
       };
+    }
+    // Follow-ups, learning and maintenance all keep something from the turn.
+    if (!turnMaySaveMemory(await deps.storage.chatTurnTraces.get(input.turnId))) {
+      return { eligible: false, result: { status: "skipped", reason: "turn_memory_not_saved" } };
     }
     return {
       eligible: true,
@@ -568,11 +584,17 @@ export class ChatPostCommitEffectService {
     return await commitGeneralChatPostCommitStage(this.deps.storage, identity, apply, options);
   }
 
-  /** The queue can hold a turn until the allowance is back; a review that runs here and now cannot wait. */
-  private learningIsAdmitted(readiness: BackgroundLearningReadiness): boolean {
-    return (
-      readiness.canExtractMemory || readiness.canDraftSkill || (this.queuesLearning() && learningCanWait(readiness))
-    );
+  /** Only a queued job can wait for tomorrow's allowance. Never consume a
+   * review counter or maintenance window for an exhausted session. */
+  private learningBlock(readiness: BackgroundLearningReadiness, maintenance = false) {
+    if (learningBudgetExhausted(readiness)) return { status: "skipped", reason: "budget_exhausted" };
+    const ready = maintenance
+      ? readiness.canEvaluateMaintenance
+      : readiness.canExtractMemory || readiness.canDraftSkill;
+    if (ready) return;
+    const canWait = this.queuesLearning() && learningCanWait(readiness);
+    if (canWait && (!maintenance || readiness.maintenance.state === "ready")) return;
+    return { status: "skipped", reason: "learning_not_ready" };
   }
 
   private queuesLearning(): boolean {
@@ -581,10 +603,15 @@ export class ChatPostCommitEffectService {
 
   private async readLearningReadiness(input: { workspaceId: string; sessionId: string }) {
     // Readiness needs only identity. Keep transcript data out of the policy port.
-    return await this.deps.resolveBackgroundLearningReadiness({
-      workspaceId: input.workspaceId,
-      sessionId: input.sessionId,
-    });
+    return await this.deps.resolveBackgroundLearningReadiness(
+      {
+        workspaceId: input.workspaceId,
+        sessionId: input.sessionId,
+      },
+      // Read cached model selection and local budgets without waking a provider.
+      // The worker checks live readiness again before dispatch.
+      { passive: this.queuesLearning() },
+    );
   }
 
   private stageCommitOptions(

@@ -2,7 +2,7 @@ import { createHash } from "node:crypto";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterAll, afterEach, describe, expect, it, vi } from "vitest";
+import { afterAll, afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { RealtimeEvent } from "@goatcitadel/contracts";
 import type { ErrandTargetInfo } from "@goatcitadel/policy-engine";
 import { Storage, createSqliteAsyncStorage } from "@goatcitadel/storage";
@@ -29,6 +29,9 @@ import {
   ERRAND_PAGE_KEPT_CHANGING_REASON,
   type ErrandApprovalGateDeps,
 } from "./errand-approval-gate.js";
+import { MIGRATED_SNAPSHOT_WARMUP_TIMEOUT_MS, warmSqliteSchemaTemplate } from "../migrated-snapshot.test-support.js";
+
+beforeAll(warmSqliteSchemaTemplate, MIGRATED_SNAPSHOT_WARMUP_TIMEOUT_MS);
 
 const BEFORE_PNG = Buffer.from("before-png");
 const AFTER_PNG = Buffer.from("after-png");

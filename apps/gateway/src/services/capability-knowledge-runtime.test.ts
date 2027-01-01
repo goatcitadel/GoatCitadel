@@ -49,7 +49,7 @@ it("keeps discovery gated and binds runtime methods for explanations", async () 
   ]);
   const knowledge = createCapabilityKnowledge({
     runtime,
-    skills: { listCatalog, listSkills: vi.fn(async () => []) },
+    skills: { limitedTo: () => ({ listCatalog, listSkills: vi.fn(async () => []) }) as never },
     connectors: () => undefined,
     codeMode: {
       getCodeModeReadiness: vi.fn(async () => {

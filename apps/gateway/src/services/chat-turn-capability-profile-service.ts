@@ -16,7 +16,7 @@ import {
   type CapabilityCatalogEntry,
   type CapabilityCatalogSnapshotRecord,
   type ChatCompletionRequest,
-  type ChatMemoryMode,
+  type ChatTurnMemoryMode,
   type ChatMode,
   type ChatNormalizationProfile,
   type ChatRetrievalMode,
@@ -85,7 +85,7 @@ export interface ChatTurnCapabilityProfileResolveInput {
   content: string;
   mode: ChatMode;
   webMode: ChatWebMode;
-  memoryMode: ChatMemoryMode;
+  memoryMode: ChatTurnMemoryMode;
   retrievalMode: ChatRetrievalMode;
   thinkingLevel: ChatThinkingLevel;
   speedMode: ChatSpeedMode;
@@ -124,7 +124,7 @@ export interface ChatTurnCapabilityProfileResolveDeps {
       providerId?: string;
       model?: string;
       webMode: ChatWebMode;
-      memoryMode: ChatMemoryMode;
+      memoryMode: ChatTurnMemoryMode;
       retrievalMode: ChatRetrievalMode;
       thinkingLevel: ChatThinkingLevel;
       speedMode: ChatSpeedMode;

@@ -8,6 +8,13 @@ import { buildMemoryContextSystemMessage } from "./llm-completion-helpers.js";
 import type { MemoryContextPack } from "@goatcitadel/contracts";
 import type { LlmCompletionHost } from "./llm-completion-host.js";
 import { LlmDispatchGuardRejectedError } from "./llm-dispatch-guard.js";
+import { chatOnlyLocalRecall, hasChatOnlyLocalRecall } from "./local-chat-recall.js";
+import {
+  createMockStorage,
+  createToolCatalog,
+  EffectAwareChatTurnAgentRunner,
+  namedToolCallCompletion,
+} from "./chat-turn-agent-runner-test-fixtures.js";
 
 // Review Finding 1 regression guard: the chat-completion memory path MUST scope
 // DB memory-item collection to the turn's workspace. The bug was that this caller
@@ -38,6 +45,69 @@ function buildRequest(sessionId: string): ChatCompletionRequest {
     memory: { enabled: true, mode: "qmd", sessionId },
   } as ChatCompletionRequest;
 }
+
+it("keeps tool-enabled chat-only follow-ups scoped to local auto recall", async () => {
+  const composeContext = vi.fn().mockResolvedValue(undefined);
+  const host = buildHost({ composeContext, resolveWorkspaceId: () => "workspace-a" });
+  const request: ChatCompletionRequest = {
+    providerId: "llamacpp",
+    messages: [
+      { role: "user", content: "A puzzle for this chat only. The tower has 17 steps." },
+      { role: "assistant", content: "OK" },
+      { role: "user", content: "How many steps did it originally have?" },
+    ],
+    tools: [{ type: "function", function: { name: "time.now" } }],
+    memory: { ...buildRequest("session-1").memory, ...chatOnlyLocalRecall },
+  };
+  for (const candidate of [request, { ...request, providerId: "remote" }, JSON.parse(JSON.stringify(request))]) {
+    await composeChatCompletionMemoryContext(host, candidate, candidate.memory);
+  }
+  expect(composeContext.mock.calls.map(([input]) => hasChatOnlyLocalRecall(input))).toEqual([true, false, false]);
+});
+
+it.each(["auto", "on"] as const)("keeps %s recall policy through a local tool round trip", async (memoryMode) => {
+  const composeContext = vi.fn().mockResolvedValue(undefined);
+  const host = buildHost({ composeContext, resolveWorkspaceId: () => "workspace-a" });
+  const content = "Use only this chat. Do not use saved memory or other chats. Has the noon deadline passed?";
+  const model = "Qwen4-35B-A3B";
+  const toolResults: boolean[] = [];
+  const runner = new EffectAwareChatTurnAgentRunner({
+    storage: createMockStorage() as never,
+    listToolCatalog: () => createToolCatalog(["time.now"]),
+    invokeTool: async () => ({
+      outcome: "executed",
+      policyReason: "allowed",
+      auditEventId: "audit-clock",
+      result: { iso: "2026-07-09T12:30:00.000Z" },
+    }),
+    createChatCompletion: async (request) => {
+      await composeChatCompletionMemoryContext(host, request, request.memory);
+      toolResults.push(request.messages.some((message) => message.role === "tool"));
+      if (toolResults.length === 1) return { ...namedToolCallCompletion("time.now", {}), model };
+      return { model, choices: [{ index: 0, message: { role: "assistant", content: "Yes, it is 12:30 UTC." } }] };
+    },
+  });
+  await runner.run({
+    sessionId: "session-1",
+    turnId: "turn-1",
+    userMessageId: "message-1",
+    content,
+    historyMessages: [{ role: "user", content }],
+    mode: "chat",
+    providerId: "llamacpp",
+    model,
+    webMode: "off",
+    memoryMode,
+    retrievalMode: "standard",
+    thinkingLevel: "standard",
+    toolAutonomy: "safe_auto",
+  });
+  expect(toolResults).toEqual([false, true]);
+  expect(composeContext.mock.calls.map(([input]) => hasChatOnlyLocalRecall(input))).toEqual([
+    memoryMode === "auto",
+    memoryMode === "auto",
+  ]);
+});
 
 it("says which conversation text the request already carries, so recall doesn't repeat it", async () => {
   const composeContext = vi.fn().mockResolvedValue(undefined);

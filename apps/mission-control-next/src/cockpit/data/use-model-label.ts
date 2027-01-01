@@ -4,30 +4,29 @@ import { fetchLlmConfig, fetchLlmModels } from "@goatcitadel/mission-control-sha
 
 const LABEL_STALE_MS = 10 * 60_000;
 
-/** Provider display names from the LLM config ("Anthropic"), shared by every caller through one query key. */
-export function useProviderLabelLookup(enabled = true): (providerId?: string) => string | undefined {
-  const config = useQuery({
+/** The LLM config, read once for every caller through one query key. */
+const useLlmConfig = (enabled: boolean) =>
+  useQuery({
     queryKey: ["system", "llm-config-labels"],
     queryFn: fetchLlmConfig,
     enabled,
     staleTime: LABEL_STALE_MS,
-  });
-  const providers = config.data?.providerConfigs ?? [];
+  }).data;
+
+/** Provider display names from the LLM config ("Anthropic"). */
+export function useProviderLabelLookup(enabled = true): (providerId?: string) => string | undefined {
+  const providers = useLlmConfig(enabled)?.providerConfigs ?? [];
   return (providerId) =>
     providerId ? providers.find((provider) => provider.providerId === providerId)?.label || undefined : undefined;
 }
 
-/** A provider's resolved sign-in mode, from the same LLM config read (and query key) as its display name. */
+/** The configured providers with their sign-in state. */
+export const useConfiguredProviders = (enabled = true) => useLlmConfig(enabled)?.providers;
+
+/** A provider's resolved sign-in mode. */
 export function useProviderAuthMode(providerId: string | undefined): LlmProviderAuthMode | undefined {
-  const config = useQuery({
-    queryKey: ["system", "llm-config-labels"],
-    queryFn: fetchLlmConfig,
-    enabled: Boolean(providerId),
-    staleTime: LABEL_STALE_MS,
-  });
-  return providerId
-    ? config.data?.providers.find((provider) => provider.providerId === providerId)?.authMode
-    : undefined;
+  const providers = useConfiguredProviders(Boolean(providerId));
+  return providerId ? providers?.find((provider) => provider.providerId === providerId)?.authMode : undefined;
 }
 
 /**

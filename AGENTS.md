@@ -46,7 +46,8 @@ It is not just a chat UI. It is a chat-first, multi-provider, skill-aware worksp
 |---|---|---|
 | Chat | Conversation, questions, drafting, planning, research, approvals, agentic work, and code-capability context | Simple, direct, low-friction |
 | Projects | Workspace and project organization | Structured, navigable |
-| Library | Skills, memory, files, artifacts, capability evidence | Inspectable, provenance-aware |
+| Agents | Agents, their instructions, models, skills, tools, limits and saved versions | Clear, reviewable, never widens access |
+| Library | Memory, files, artifacts, capability evidence | Inspectable, provenance-aware |
 | Ops | Runtime health, activity, cost, diagnostics, backups, release proof | Operational, high-signal |
 | Settings | Providers, models, tools, auth, workspace controls; integrations, MCP and plugins are set up in Capabilities, channels in Chat › Messaging | Clear, progressive, safe |
 

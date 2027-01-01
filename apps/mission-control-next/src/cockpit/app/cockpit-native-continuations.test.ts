@@ -64,7 +64,7 @@ describe("internal native owner continuations", () => {
   it("sends a Library skill or tool continuation to Capabilities, keeping the carried scope", () => {
     for (const [input, pathname, item] of [
       ["/library/skill/skill%3Areview?type=skill&workspaceId=workspace-a", "/capabilities/skills", "skill:review"],
-      ["/library/tool/tool%3Afs.read?type=tool&workspaceId=workspace-a", "/capabilities/tools", "group:files"],
+      ["/library/tool/tool%3Afs.read?type=tool&workspaceId=workspace-a", "/capabilities/tools", "tool:fs.read"],
     ] as const) {
       const result = resolveCockpitContinuation(input, context);
       expect(result.kind).toBe("native");

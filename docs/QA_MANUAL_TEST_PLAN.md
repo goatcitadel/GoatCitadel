@@ -394,7 +394,7 @@ Routes:
 
 - `/chat`
 - `/projects`
-- `/library/agents`
+- `/agents` (`/library/agents` redirects here in the Cockpit)
 - `/capabilities/skills` (Capabilities › Skills; in the Cockpit, `/library/skills` and `/library/capabilities` redirect here)
 - `/library/memory`
 - `/library/journey`
@@ -836,7 +836,7 @@ Result:
 
 Steps:
 
-1. Open `/library/agents` and inspect available agent profiles.
+1. Open `/agents` and inspect the available agents.
 2. Start a delegated task in `/chat` and inspect its agent state.
 3. Compare running, blocked, and completed states with `/ops/kanban` if the experimental page is enabled.
 
@@ -1097,17 +1097,18 @@ Result:
 
 Steps:
 
-1. Open `/library/agents`.
-2. List agent profiles.
-3. Create or edit a test profile.
-4. Archive/restore.
-5. Activate session from a profile if available.
+1. Open `/agents`.
+2. Search, filter and sort the list, and switch between cards and the compact list.
+3. Create a test agent from a built-in role, then edit its tools, model and limits. Review and save each change.
+4. Open History, compare two versions and restore the older one.
+5. Archive the agent, choose Undo, then archive it again and restore it from Show archived.
 
 Expected:
 
-- Agent roster loads.
-- Profile lifecycle state persists.
-- Archived agents do not appear as active unless filter says so.
+- The agents load, with their real run counts.
+- The review lists only what changed, and In effect matches the saved version.
+- Restoring an older version saves it as a new one.
+- Archived agents appear only under Show archived.
 
 Result:
 
@@ -1179,7 +1180,7 @@ Result:
 
 Steps:
 
-1. Open Library › Agents, then Suggested skills and tools (`/library/shared`). `/library/capabilities` now redirects to Capabilities › Skills, which lists installed skills only.
+1. Open Agents, then Suggested skills and tools (`/library/shared`). `/library/capabilities` now redirects to Capabilities › Skills, which lists installed skills only.
 2. Compare inspectable and callable catalog concepts in the UI.
 3. Inspect degraded, inactive, proposed, and active entries where available.
 

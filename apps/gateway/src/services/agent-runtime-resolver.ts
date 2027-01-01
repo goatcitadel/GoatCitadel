@@ -4,20 +4,28 @@ import {
   canonicalJsonString,
   ConflictError,
   DelegatedSpecialistSchema,
+  agentMemoryAccess,
+  readAgentToolCeiling,
   renderChatAgentInstructions,
   type AgentConfig,
+  type AgentModel,
   type AgentProfileRecord,
   type AgentReference,
   type AgentRuntimePreview,
+  type AgentRevisionRecord,
+  type AgentToolCeiling,
   type DelegatedSpecialist,
   type FrozenChatAgent,
   type UnusedAgentSetting,
 } from "@goatcitadel/contracts";
+import { agentLimitsLayer, ceilingOf } from "./agent-access-runtime.js";
+import { describeAgentModelProblems, withCheckedProviders } from "./agent-model-runtime.js";
 import { checkSpecialistInstructions, findUnsafeAgentText } from "./agent-specialist-service.js";
 
 /**
  * The only code that turns a saved agent into what a model receives. Chat, delegation and the preview all use it, so
- * they can't disagree. It returns guidance and the version it came from. It never returns tools, grants or a model.
+ * they can't disagree. It returns guidance, limits, a preferred model and the version they came from. It never returns
+ * grants.
  */
 export interface AgentProfileReader {
   find(agentId: string): Promise<AgentProfileRecord | undefined>;
@@ -32,6 +40,8 @@ export interface DelegatedAgent {
   reference?: AgentReference;
   /** Missing when the profile has no instructions. */
   specialist?: DelegatedSpecialist;
+  /** The model this agent prefers, when it has one. */
+  model?: AgentModel;
 }
 
 /** Trying again gives the same answer until someone changes the agent or the chat's choice. */
@@ -45,7 +55,11 @@ export async function resolveChatAgent(profiles: AgentProfileReader, agentId: st
   return (await previewAgentRuntime(profiles, agentId)).agent;
 }
 
-export async function previewAgentRuntime(profiles: AgentProfileReader, agentId: string): Promise<AgentRuntimePreview> {
+export async function previewAgentRuntime(
+  profiles: AgentProfileReader,
+  agentId: string,
+  sources: { loadableSkillIds?: readonly string[]; llm?: Parameters<typeof describeAgentModelProblems>[0] } = {},
+): Promise<AgentRuntimePreview> {
   const profile = await profiles.find(agentId);
   if (!profile) {
     throw new ChatAgentUnavailableError({
@@ -64,6 +78,7 @@ export async function previewAgentRuntime(profiles: AgentProfileReader, agentId:
       message: `The agent ${name} has settings this version of GoatCitadel can't read. Edit and save it, or choose another one.`,
     });
   }
+  const limits = agentLimitsLayer(profile, reference);
   const agent: FrozenChatAgent = {
     version: 1,
     ...reference,
@@ -71,6 +86,8 @@ export async function previewAgentRuntime(profiles: AgentProfileReader, agentId:
     title: profile.title,
     summary: profile.summary,
     instructions: profile.specialist ?? null,
+    ...(limits ? { limits } : {}),
+    ...(profile.access?.skills?.always.length ? { alwaysSkills: profile.access.skills.always } : {}),
   };
   const chatInstructions = renderChatAgentInstructions(agent);
   // The model's text collapses runs of spaces, but the frozen copy keeps them.
@@ -85,7 +102,18 @@ export async function previewAgentRuntime(profiles: AgentProfileReader, agentId:
   const problem = findUnsafeAgentText(chatInstructions.replace(/^> /gmu, ""));
   if (problem)
     throw new ChatAgentUnavailableError({ message: `The agent ${name} can't be used in a chat. ${problem}` });
-  return { agent, chatInstructions, unused: unusedSettings(profile) };
+  const { model } = profile;
+  const { loadableSkillIds, llm } = sources;
+  const modelProblems = model && llm ? describeAgentModelProblems(await withCheckedProviders(llm, [model]), model) : [];
+  return {
+    agent,
+    chatInstructions,
+    ...(model ? { model } : {}),
+    unused: [
+      ...modelProblems.map((reason) => ({ setting: "model" as const, reason })),
+      ...unusedSettings(profile, loadableSkillIds),
+    ],
+  };
 }
 
 /** Resolve only an exact role ID. Never promote catalog entries, aliases, arbitrary labels or preset prompts. */
@@ -107,13 +135,19 @@ export async function resolveDelegatedAgents(
       throw new ConflictError({ message: "This agent profile is unavailable. Restore it or choose an active role." });
     }
     const reference = referenceTo(profile);
+    if (!reference && (profile.access ?? profile.model ?? profile.limits) !== undefined) {
+      throw new ConflictError({
+        message: `The ${roleId} agent profile has limits or a model this version of GoatCitadel can't read. Edit and save it, or choose another role.`,
+      });
+    }
     if (!profile.specialist) {
-      result.set(roleId, { reference });
+      result.set(roleId, { reference, model: profile.model });
       continue;
     }
     checkSpecialistInstructions(profile.specialist);
     result.set(roleId, {
       reference,
+      model: profile.model,
       specialist: DelegatedSpecialistSchema.parse({
         version: 1,
         agentId: profile.agentId,
@@ -125,6 +159,90 @@ export async function resolveDelegatedAgents(
     });
   }
   return result;
+}
+
+/** The limits of the agent a chat uses now, for work no message started. Refuses when that agent can't be used. */
+export async function currentChatAgentCeiling(
+  storage: {
+    chatSessionPrefs: { get(sessionId: string): Promise<{ agentId?: string } | undefined> };
+    agentProfiles: AgentProfileReader;
+  },
+  sessionId: string,
+): Promise<AgentToolCeiling | undefined> {
+  return chatAgentCeiling(storage.agentProfiles, (await storage.chatSessionPrefs.get(sessionId))?.agentId);
+}
+
+/** A preview has no admitted turn yet, so without a limit from the Gateway it shows the chat's agent as it is now. */
+export async function previewAgentCeiling(
+  storage: Parameters<typeof currentChatAgentCeiling>[0],
+  policyContext: { agentCeiling?: AgentToolCeiling } | undefined,
+  sessionId: string,
+): Promise<AgentToolCeiling | undefined> {
+  return policyContext?.agentCeiling ?? (await currentChatAgentCeiling(storage, sessionId));
+}
+
+export async function chatAgentCeiling(
+  profiles: AgentProfileReader | undefined,
+  agentId: string | undefined,
+): Promise<AgentToolCeiling | undefined> {
+  if (!agentId) return undefined;
+  if (!profiles) throw new ConflictError({ message: "This chat's agent limits can't be checked." });
+  return ceilingOf((await resolveChatAgent(profiles, agentId)).limits);
+}
+
+export interface AgentRevisionReader {
+  getRevision(agentId: string, revision: number): Promise<AgentRevisionRecord>;
+}
+
+/** What a worker's agent allowed, and the model settings it had, in the version its step was planned with, so a later edit can't widen a running plan. */
+export async function readWorkerAccess(
+  profiles: AgentRevisionReader | undefined,
+  agent: AgentReference | undefined,
+): Promise<{ ceiling?: AgentToolCeiling; alwaysSkills: readonly string[]; model?: AgentModel }> {
+  if (!agent) return { alwaysSkills: [] };
+  if (!profiles) throw new ConflictError({ message: "This worker's agent limits can't be checked." });
+  const { config } = await profiles.getRevision(agent.agentId, agent.revision);
+  return {
+    ceiling: ceilingOf(agentLimitsLayer(config, agent)),
+    alwaysSkills: config.access?.skills?.always ?? [],
+    model: config.model,
+  };
+}
+
+/**
+ * Whether anything may be learned from an answer that joins these workers' results. One worker that may not save memory
+ * is enough to say no, and so is one whose limits can't be read.
+ */
+export async function workersMaySaveMemory(
+  profiles: AgentRevisionReader | undefined,
+  agents: ReadonlyArray<AgentReference | undefined>,
+): Promise<boolean> {
+  try {
+    const workers = await Promise.all(agents.map((agent) => readWorkerAccess(profiles, agent)));
+    return workers.every(({ ceiling }) => agentMemoryAccess(ceiling).write);
+  } catch {
+    return false;
+  }
+}
+
+const stepMark = (stepId: string) => ` step:${stepId}`;
+
+/** Names the step in its own agent's limits, so they can be told from its parent's when only the joined value is left. */
+export function stepLimits(ceiling: AgentToolCeiling | undefined, stepId: string): AgentToolCeiling | undefined {
+  return (
+    ceiling && {
+      ...ceiling,
+      layers: ceiling.layers.map((layer) => ({ ...layer, source: layer.source + stepMark(stepId) })),
+    }
+  );
+}
+
+/** What a stored worker request got from its parent, for the other steps. A value that can't be read stays as it is. */
+export function withoutStepLimits(value: AgentToolCeiling | undefined, stepId: string): AgentToolCeiling | undefined {
+  const ceiling = readAgentToolCeiling(value);
+  if (!ceiling) return value;
+  const layers = ceiling.layers.filter((layer) => !layer.source.endsWith(stepMark(stepId)));
+  return layers.length ? { ...ceiling, layers } : undefined;
 }
 
 export function specialistsOf(agents: ReadonlyMap<string, DelegatedAgent>): Map<string, DelegatedSpecialist> {
@@ -162,8 +280,16 @@ function readConfig(profile: AgentProfileRecord): AgentConfig | undefined {
   }
 }
 
-function unusedSettings(profile: AgentProfileRecord): UnusedAgentSetting[] {
+function unusedSettings(profile: AgentProfileRecord, loadableSkillIds?: readonly string[]): UnusedAgentSetting[] {
+  const { ids = [], always = [] } = profile.access?.skills ?? {};
+  const missing = loadableSkillIds
+    ? [...new Set([...ids, ...always])].filter((id) => !loadableSkillIds.includes(id))
+    : [];
   return [
+    ...missing.map((id) => ({
+      setting: "access.skills" as const,
+      reason: `The skill ${JSON.stringify(id)} can't load. It isn't installed, or it is switched off.`,
+    })),
     ...(profile.defaultTools.length
       ? [
           {

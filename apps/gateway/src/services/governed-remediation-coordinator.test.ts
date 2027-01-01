@@ -2,7 +2,7 @@ import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { setTimeout as delay } from "node:timers/promises";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import {
   GOVERNED_REMEDIATION_RECIPE_SCHEMA_VERSION,
   GOVERNED_REMEDIATION_SCOPE_SCHEMA_VERSION,
@@ -38,6 +38,9 @@ import {
   type GovernedRemediationOwnerPort,
   type GovernedRemediationReconcileResult,
 } from "./governed-remediation-registry.js";
+import { MIGRATED_SNAPSHOT_WARMUP_TIMEOUT_MS, warmSqliteSchemaTemplate } from "./migrated-snapshot.test-support.js";
+
+beforeAll(warmSqliteSchemaTemplate, MIGRATED_SNAPSHOT_WARMUP_TIMEOUT_MS);
 
 const opened: AsyncStorage[] = [];
 const files: string[] = [];

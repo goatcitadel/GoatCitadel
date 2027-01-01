@@ -37,6 +37,7 @@ function fixture() {
     requireSession: vi.fn(async () => session),
     listCatalog: vi.fn(async (): Promise<CapabilityCatalogEntry[]> => [entry]),
     listSkills: vi.fn(async () => []),
+    limitSkills: vi.fn((): unknown => host),
     listLifecycle: vi.fn(async () => []),
     recordSkillUse: vi.fn(async () => undefined),
     listToolCatalog: vi.fn((): ToolCatalogEntry[] => [

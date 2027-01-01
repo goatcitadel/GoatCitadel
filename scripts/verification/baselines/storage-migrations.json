@@ -5,9 +5,9 @@
     "sqlite": {
       "path": "packages/storage/src/sqlite.ts",
       "registryName": "SCHEMA_MIGRATION_GROUPS",
-      "expectedCount": 301,
+      "expectedCount": 304,
       "expectedFirstVersion": 1,
-      "expectedLastVersion": 301,
+      "expectedLastVersion": 304,
       "migrations": [
         {
           "version": 1,
@@ -2115,15 +2115,36 @@
           "groupName": "canonical",
           "definitionSha256": "94962e1107ef448fb880b6e0eda294998c4f1f73abba19f8394f10385d65fa7a",
           "implementationSha256": "6918882b93fbfa61b2df2260afe751612fa5a2b39f5e3c26cad00182321244db"
+        },
+        {
+          "version": 302,
+          "name": "agent_profile_access",
+          "groupName": "canonical",
+          "definitionSha256": "ecd98238d330bcb26efef5d77ae2d3a22f736fc794d67d4c2284e5d1832cffe5",
+          "implementationSha256": "0eaa47b4a12d5c785bb170018fc66315a74757a4b1a00332162ac82634616d7c"
+        },
+        {
+          "version": 303,
+          "name": "agent_profile_model_limits",
+          "groupName": "canonical",
+          "definitionSha256": "d931a3b65ffaf70659c5f57e610a64354731a29e65db5b893f9f1f87f325a7ef",
+          "implementationSha256": "1db8253ed496d49d2fc3b830b2e595399ffade08552dd7e01d6f1f2cac67f181"
+        },
+        {
+          "version": 304,
+          "name": "agent_profile_appearance",
+          "groupName": "canonical",
+          "definitionSha256": "42052e456469375c151d807d36dfbd554532ae476b45cc5bfeb685d1a5190dfe",
+          "implementationSha256": "9bfef0bb148194bc966dea7443431fc4fa514e49357b38c7e98d9ed50230bafd"
         }
       ]
     },
     "postgres": {
       "path": "packages/storage/src/postgres/migrations.ts",
       "registryName": "POSTGRES_MIGRATIONS",
-      "expectedCount": 255,
+      "expectedCount": 258,
       "expectedFirstVersion": 1,
-      "expectedLastVersion": 255,
+      "expectedLastVersion": 258,
       "migrations": [
         {
           "version": 1,
@@ -3668,6 +3689,24 @@
           "name": "agent_runtime",
           "definitionSha256": "e83c227eca6f8f23ae28b340e81eafb5874f86eeaa281945ec44134073b97fb0",
           "runtimeIntegritySha256": "a20559686e3101a3db13aa6cbc44e39356a3bf17864fe056c55b204e55796579"
+        },
+        {
+          "version": 256,
+          "name": "agent_profile_access",
+          "definitionSha256": "78348538626ddb356e0c30947b4bcbbe67294b7fa9a4f4af41b8974bdc8da5be",
+          "runtimeIntegritySha256": "a86820cd38a6d2d911b04df09c59bb1d40bfe2def890c38f4ac104c9b9315d18"
+        },
+        {
+          "version": 257,
+          "name": "agent_profile_model_limits",
+          "definitionSha256": "3cc49322fa9a28a5648ba42e4e8acd89deaab9b44a768826724089729422a631",
+          "runtimeIntegritySha256": "5d63b426dc5c75e6140ea8448ef3432abc7a15f1fb1eb3055b562b25cb862eff"
+        },
+        {
+          "version": 258,
+          "name": "agent_profile_appearance",
+          "definitionSha256": "15bd884be547bfe9c4e38557286fe462dda6f906f0462141df122695fe3c7e02",
+          "runtimeIntegritySha256": "7542bc4883d82c0ab0057487e4559309e1d85a6881c7f1ebce905f0b19c1d7d1"
         }
       ]
     }

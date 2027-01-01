@@ -1,3 +1,4 @@
+import { chatMemorySetting, narrowMemoryMode, turnAgentCeiling } from "./agent-access-runtime.js";
 import { isPlainLocalQuestion } from "./local-chat-prompt.js";
 import { buildUserMessagePrompt } from "./chat-turn-user-message.js";
 import { CHAT_TURN_BINDING_INSTRUCTION_PREFIX, formatWorkPassportInstruction } from "./work-passport-service.js";
@@ -25,6 +26,8 @@ import { resolveChatAgent } from "./agent-runtime-resolver.js";
 import { isGoalStepMessageId, readGoalCheckContext } from "./chat-goal-run-messages.js";
 import { createHash, randomUUID } from "node:crypto";
 import {
+  agentMemoryAccess,
+  turnMaySaveMemory,
   renderChatAgentInstructions,
   chatModeAllowsDynamicTeamGrowth,
   chatModeRequiresProjectBinding,
@@ -430,6 +433,7 @@ export interface PreparedAgentChatTurn {
   routeWardActions?: readonly string[];
   promptPreparation?: {
     durationMs: number;
+    stages?: Record<string, number>;
     promptSha256: string;
     estimatedTokens: number;
     systemBlockHashes: string[];
@@ -664,6 +668,13 @@ export async function prepareAgentChatTurn(
   },
 ): Promise<PreparedAgentChatTurn> {
   const preparationStartedAt = performance.now();
+  const stages: Record<string, number> = {};
+  let stageStart = preparationStartedAt;
+  const finishStage = (stage: string) => {
+    const now = performance.now();
+    stages[stage] = Math.round(now - stageStart);
+    stageStart = now;
+  };
   // Before the message exists: whether a fact may save itself is settled by when it was said.
   const mayAutoSave = (await options?.factsMayAutoSave?.()) === true;
   const turnId = options?.turnId ?? randomUUID();
@@ -856,6 +867,7 @@ export async function prepareAgentChatTurn(
     await prepCanonicalWrite(host, options?.turnAdmission, () => host.maybeAutoTitleChatSession(sessionId, content));
   }
 
+  finishStage("admission");
   const route = host.routeFromSession(session);
   const ingestUserMessage = options?.ingestUserMessage ?? !existingUserMessage;
   let userEventId = existingUserMessage?.messageId ?? "";
@@ -1037,7 +1049,7 @@ export async function prepareAgentChatTurn(
         providerId: boundCapabilityProfile.selection.effectiveProviderId,
         model: boundCapabilityProfile.selection.effectiveModel,
         webMode: boundCapabilityProfile.selection.webMode,
-        memoryMode: boundCapabilityProfile.selection.memory.mode,
+        memoryMode: chatMemorySetting(boundCapabilityProfile.selection.memory.mode),
         thinkingLevel: boundCapabilityProfile.selection.thinkingLevel,
         speedMode: boundCapabilityProfile.selection.speedMode,
         subagentPolicy: boundCapabilityProfile.selection.subagentPolicy,
@@ -1110,6 +1122,23 @@ export async function prepareAgentChatTurn(
     normalized = { ...normalized, subagentPolicy: "ask_when_useful" };
     prefs.subagentPolicy = "ask_when_useful";
   }
+  const agentCeiling = turnAgentCeiling(
+    (input as ChatSendMessageRequest & { policyContext?: ToolPolicyActorContext }).policyContext,
+    { featureAdmission },
+  );
+  // A message that says nothing about memory follows the chat's saved choice to keep it off.
+  if (
+    !boundCapabilityProfile &&
+    input.memoryMode === undefined &&
+    input.useMemory === undefined &&
+    persistedPrefs.memoryMode === "off"
+  ) {
+    normalized = { ...normalized, memoryMode: "off" };
+  }
+  // Only this turn's copy. The chat keeps its own setting for when it uses another agent.
+  normalized = { ...normalized, memoryMode: narrowMemoryMode(normalized.memoryMode, agentCeiling) };
+  const memoryReadable = agentMemoryAccess(agentCeiling).read;
+  if (!memoryReadable) prefs.memoryMode = "off";
   const effectiveProviderId =
     featureAdmission?.references.providerRoute?.primary.providerId ??
     boundCapabilityProfile?.selection.effectiveProviderId ??
@@ -1122,6 +1151,7 @@ export async function prepareAgentChatTurn(
     effectiveProviderRoute?.effectiveModel ??
     input.model ??
     prefs.model;
+  finishStage("message_route");
   const [durableEnabled, persistedAutonomy, project, threshold] = await Promise.all([
     isDurableChatExecution(),
     systemHeartbeatPosture ? host.storage.sessionAutonomyPrefs.get(sessionId) : host.getSessionAutonomyPrefs(sessionId),
@@ -1209,6 +1239,7 @@ export async function prepareAgentChatTurn(
   // date) — the single biggest cause of thin cowork responses. With the base
   // system prompt enabled (default on; kill switch coworkRuntimeQualityV1Disabled)
   // we apply a real layered prompt, and the personality overlay, to every mode.
+  finishStage("preferences");
   const baseSystemPromptEnabled = !(await isFeatureEnabled("coworkRuntimeQualityV1Disabled"));
   const personalityOverlay = quickWebTurn
     ? undefined
@@ -1246,7 +1277,7 @@ export async function prepareAgentChatTurn(
     !userMessage.parentDelegationStepId &&
     !input.parentDelegationStepId &&
     !isGoalStepMessageId(userMessage.messageId) &&
-    (normalized.memoryMode ?? prefs.memoryMode) !== "off" &&
+    turnMaySaveMemory(normalized) &&
     options?.naturalMemoryReviewConfigured === true &&
     (await isFeatureEnabled("memoryLifecycleAdminV1Enabled"));
   const naturalMemoryReviewInstruction =
@@ -1274,7 +1305,7 @@ export async function prepareAgentChatTurn(
     // (workspace+revision), so it stays byte-stable within a session and lands in
     // the base prompt's volatile tail without busting the P0-A cache prefix.
     // Best-effort: never let a profile read break turn preparation.
-    if (!quickWebTurn && session.kind === "dm") {
+    if (!quickWebTurn && session.kind === "dm" && memoryReadable) {
       try {
         operatorProfile =
           (normalized.memoryMode ?? prefs.memoryMode) === "off"
@@ -1292,7 +1323,13 @@ export async function prepareAgentChatTurn(
       try {
         promptCapabilityCatalog = withoutUnofferedCodeModeTools(
           withoutUnadmittedFanout(
-            await host.resolveBasePromptCapabilityCatalog({ sessionId, workspaceId, mode: effectiveMode, turnId }),
+            await host.resolveBasePromptCapabilityCatalog({
+              sessionId,
+              workspaceId,
+              mode: effectiveMode,
+              turnId,
+              agentCeiling,
+            }),
             prefs.subagentPolicy,
           ),
           codeModeRequestEligible,
@@ -1343,6 +1380,7 @@ export async function prepareAgentChatTurn(
       }),
     );
   }
+  finishStage("capabilities");
   const [rawResolvedGuidance, threadKnowledgeContext, sideChatSystemInstruction, sessionState] = await Promise.all([
     resolvedGuidancePromise,
     threadKnowledgeContextPromise,
@@ -1399,6 +1437,7 @@ export async function prepareAgentChatTurn(
   });
   conversationMessages.push(userMessage);
   const agenticStateCapsule = await buildAgenticStateCapsule(host.storage, sessionId, sessionState);
+  finishStage("context");
   const hasRoutedContextRefs = (input.contextRefs?.length ?? 0) > 0;
   if (hasRoutedContextRefs && boundCapabilityProfile) {
     throw new ConflictError({
@@ -1510,12 +1549,12 @@ export async function prepareAgentChatTurn(
     });
     activatedSkillInstructions = await host.resolveActivatedSkillInstructions?.(capabilityProfile);
   }
-  if (featureAdmission?.references.selectedSkills) {
+  if (featureAdmission?.references.selectedSkills || featureAdmission?.references.skippedSkills) {
     activatedSkillInstructions = await host.resolveAdmittedSkillInstructions?.(
       featureAdmission.references,
       workspaceId,
     );
-    if (!activatedSkillInstructions && featureAdmission.references.selectedSkills.activatedSkills.length > 0) {
+    if (!activatedSkillInstructions && (featureAdmission.references.selectedSkills?.activatedSkills.length ?? 0) > 0) {
       throw new ConflictError({
         message: "Admitted skill instructions are unavailable. Review skill state and retry.",
       });
@@ -1616,6 +1655,7 @@ export async function prepareAgentChatTurn(
     }
   }
 
+  finishStage("history");
   const prepared: PreparedAgentChatTurn = {
     session,
     route,
@@ -1650,6 +1690,7 @@ export async function prepareAgentChatTurn(
     routeWardActions: routeWardActionsFor(boundCapabilityProfile?.selection ?? effectiveProviderRoute),
     promptPreparation: {
       durationMs: Math.max(0, performance.now() - preparationStartedAt),
+      stages,
       promptSha256: createHash("sha256").update(canonicalJsonString(history)).digest("hex"),
       estimatedTokens: Math.ceil(Buffer.byteLength(canonicalJsonString(history), "utf8") / 4),
       systemBlockHashes: history

@@ -126,7 +126,7 @@ describe("validateScheduleCreate", () => {
         },
         existingJobs: [],
       }),
-    ).toThrow("This agent can't schedule work yet, because its tool limits wouldn't apply later.");
+    ).toThrow("This agent can't schedule work yet, because its limits wouldn't apply later.");
   });
 
   it("rejects a missing prompt or schedule", () => {

@@ -433,12 +433,23 @@ describe("DurableRunService background-task rail", () => {
     await service.detachDurableChildWatcher(watcher.watcherId);
 
     service.startWorker();
-    await vi.waitFor(() => expect(storage.durableRuns.getRun("paused-child-run").status).toBe("paused"));
-    await vi.waitFor(() => expect(notify).toHaveBeenCalledTimes(1));
-    await service.stopWorker();
-    await Promise.all([...backgroundTasks]);
+    try {
+      // Boot recovery and even one jittered worker poll can exceed the
+      // default one-second wait. Observe both outcomes under one deadline.
+      await vi.waitFor(
+        () => {
+          expect(storage.durableRuns.getRun("paused-child-run").status).toBe("paused");
+          expect(notify).toHaveBeenCalledTimes(1);
+        },
+        { timeout: 10_000 },
+      );
+    } finally {
+      await service.stopWorker();
+      await Promise.all([...backgroundTasks]);
+    }
 
     expect(executeWorkflow).not.toHaveBeenCalled();
+    expect(notify).toHaveBeenCalledTimes(1);
     expect(notify).toHaveBeenCalledWith(
       expect.objectContaining({
         workspaceId: "workspace-a",

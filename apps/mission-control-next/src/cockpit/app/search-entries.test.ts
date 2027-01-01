@@ -40,7 +40,9 @@ describe("search entries", () => {
   it("gives every result a place in the cockpit, and every id one place", () => {
     const places = new Map<string, string>();
     for (const entry of [...SETTINGS_SEARCH_ENTRIES, ...ELSEWHERE_SEARCH_ENTRIES]) {
-      expect(entry.href, entry.label).toMatch(/^\/(chat|inbox|work|capabilities|library|scripts|system|settings)\b/u);
+      expect(entry.href, entry.label).toMatch(
+        /^\/(chat|inbox|work|capabilities|agents|library|scripts|system|settings)\b/u,
+      );
       expect(places.get(entry.id) ?? entry.href, entry.id).toBe(entry.href);
       places.set(entry.id, entry.href);
     }

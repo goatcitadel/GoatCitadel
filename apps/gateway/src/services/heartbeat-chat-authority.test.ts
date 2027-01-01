@@ -1,6 +1,6 @@
 import { createHash } from "node:crypto";
 import { describe, expect, it, vi } from "vitest";
-import { canonicalJsonString } from "@goatcitadel/contracts";
+import { BUILTIN_AGENT_PROFILES, canonicalJsonString, type ChatTurnFeatureReferences } from "@goatcitadel/contracts";
 import type { HeartbeatOccurrenceRecord } from "@goatcitadel/storage";
 import {
   assertHeartbeatChatDispatchCurrent,
@@ -8,6 +8,7 @@ import {
   buildHeartbeatOccurrenceReference,
   type HeartbeatChatAuthorityHost,
 } from "./heartbeat-chat-authority.js";
+import { turnAgentCeiling } from "./agent-access-runtime.js";
 import { buildHeartbeatOccurrencePlan } from "./heartbeat-occurrence-service.js";
 import type { ActiveTurnAdmission } from "./chat-turn-types.js";
 import { freezeChatTurnExecutionRequest } from "./session-control-service.js";
@@ -110,6 +111,8 @@ function fixture() {
   };
   const storage = {
     heartbeatOccurrences: { find: vi.fn(async () => occurrence) },
+    chatSessionPrefs: { get: vi.fn(async (): Promise<{ agentId?: string }> => ({})) },
+    agentProfiles: { find: vi.fn(async (): Promise<unknown> => undefined) },
     durableRuns: { getRun: vi.fn(async () => ({ workflowKey: "chat.turn.execute", status: "running", payload })) },
     sessionMutationAdmissions: {
       findDurableRunBinding: vi.fn(async () => ({ durableRunId: "run" })),
@@ -196,6 +199,49 @@ describe("heartbeat occurrence feature authority", () => {
     ).rejects.toThrow();
     f.admission.requestActor.actorKind = "operator";
     await expect(resolveChatFeatureAdmission(host, input)).rejects.toThrow();
+  });
+  it("keeps the limits of the chat's agent, without the agent itself", async () => {
+    const f = fixture();
+    f.storage.chatSessionPrefs.get.mockResolvedValue({ agentId: "qa" });
+    const host = {
+      ...f.host,
+      storage: {
+        ...f.storage,
+        sessionMutationAdmissions: {
+          ...f.storage.sessionMutationAdmissions,
+          findFeatureReferences: vi.fn(async () => undefined),
+        },
+      },
+      assertTurnAdmissionWrite: vi.fn(async () => undefined),
+      routeFingerprint: () => "b".repeat(64),
+    } as unknown as ChatFeatureAdmissionHost;
+    const input = {
+      admission: f.admission,
+      heartbeatOccurrence: f.reference,
+      content: f.plan.request.content,
+      route: { effectiveProviderId: "fixture", effectiveModel: "fixture" } as never,
+    };
+    // An agent that can't be used stops the heartbeat instead of letting it run without limits.
+    await expect(resolveChatFeatureAdmission(host, input)).rejects.toThrow();
+    expect(f.storage.sessionMutationAdmissions.bindFeatureReferences).not.toHaveBeenCalled();
+
+    f.storage.agentProfiles.find.mockResolvedValue({
+      ...BUILTIN_AGENT_PROFILES.find(({ roleId }) => roleId === "qa")!,
+      specialistSource: "builtin",
+      lifecycleStatus: "active",
+      revision: 2,
+      access: { memory: "off" },
+    });
+    await resolveChatFeatureAdmission(host, input);
+    const bound = f.storage.sessionMutationAdmissions.bindFeatureReferences.mock.calls[0] as unknown as [
+      { references: ChatTurnFeatureReferences },
+    ];
+    const references = bound[0].references;
+    expect(references.agent).toBeUndefined();
+    expect(turnAgentCeiling(undefined, { featureAdmission: { references } })).toEqual({
+      version: 1,
+      layers: [{ source: expect.stringMatching(/^agent:.+@2$/), memory: "off" }],
+    });
   });
   it("revalidates canonical occurrence and persisted durable authority under the dispatch fence", async () => {
     const f = fixture();

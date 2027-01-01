@@ -1,3 +1,4 @@
+import { turnMaySaveMemory } from "@goatcitadel/contracts";
 import { createHash } from "node:crypto";
 import type {
   LearnedMemoryItemRecord,
@@ -10,8 +11,8 @@ import type {
 import { logger } from "@goatcitadel/gateway-core";
 import type { AsyncStorage } from "@goatcitadel/storage";
 import { isGoalStepMessageId } from "./chat-goal-run-messages.js";
-import { mapLearnedItemTypeToTraceCandidateType, type StoredChatMemorySource } from "./chat-memory-capture-service.js";
-import { extractLearnedMemoryCandidates } from "./learned-memory-utils.js";
+import type { StoredChatMemorySource } from "./chat-memory-capture-service.js";
+import { compactionCandidates } from "./memory-compaction-lessons.js";
 import { normalizeMemoryLifecycleText } from "./memory-lifecycle-policy.js";
 import { MemoryWriteGateService } from "./memory-write-gate-service.js";
 
@@ -26,6 +27,8 @@ const log = logger.child("memory-precompaction-flush");
 
 /** The compaction window about to be summarized. */
 export interface PrecompactionFlushWindow {
+  /** Set by the selected Chat compaction route, never inferred from model names. */
+  local?: boolean;
   workspaceId: string;
   sessionId: string;
   turnIds: readonly string[];
@@ -35,6 +38,7 @@ export interface PrecompactionFlushWindow {
 
 export interface OperatorWindowMessage {
   messageId: string;
+  turnId?: string;
   content: string;
 }
 
@@ -97,48 +101,74 @@ export class MemoryPrecompactionFlushService {
     }
   }
 
+  /** Use the same canonical private Chat read at review, including the original turn's memory mode. */
+  public async isCurrentLessonSource(candidate: TraceMemoryCandidateRecord): Promise<boolean> {
+    const { workspaceId, sourceSessionId, sourceMessageId, metadata } = candidate;
+    const turnId = candidate.sourceRefs.find((ref) => ref.sourceType === "turn")?.sourceRef;
+    if (!turnId || !sourceSessionId || !sourceMessageId || typeof metadata?.sourceHash !== "string") return false;
+    const [message] = await this.readEligibleMessages({
+      local: true,
+      workspaceId,
+      sessionId: sourceSessionId,
+      turnIds: [turnId],
+      sourceHash: metadata.sourceHash,
+    });
+    return (
+      message?.messageId === sourceMessageId &&
+      createHash("sha256").update(message.content).digest("hex") === metadata.sourceMessageHash
+    );
+  }
+
+  private async readEligibleMessages(window: PrecompactionFlushWindow): Promise<OperatorWindowMessage[]> {
+    if (window.turnIds.length === 0 || !(await this.deps.isEnabled())) return [];
+    if (!(await this.deps.resolveLearnedMemoryPolicy(window.sessionId)).allowWrite) return [];
+    return this.deps.readWindowOperatorMessages(window);
+  }
+
   private async flush(window: PrecompactionFlushWindow): Promise<void> {
-    if (window.turnIds.length === 0 || !(await this.deps.isEnabled())) return;
-    if (!(await this.deps.resolveLearnedMemoryPolicy(window.sessionId)).allowWrite) return;
     let remaining = PRECOMPACTION_FLUSH_MAX_PROPOSALS;
-    let skipped: Promise<Set<string>> | undefined;
-    for (const message of await this.deps.readWindowOperatorMessages(window)) {
-      if (remaining <= 0) return;
-      const candidates = extractLearnedMemoryCandidates(message.content, "user");
-      if (candidates.length === 0 || !(await this.isAllowedSource(window, message))) continue;
-      skipped ??= this.readSkipSet(window);
-      const skip = await skipped;
-      for (const candidate of candidates) {
-        if (remaining <= 0) return;
-        const normalized = normalizeMemoryLifecycleText(candidate.content);
-        if (skip.has(normalized)) continue;
-        if ((await this.scan(window, message.messageId, candidate.content)).blocked) continue;
-        await this.deps.propose(
-          {
-            workspaceId: window.workspaceId,
-            candidateType: mapLearnedItemTypeToTraceCandidateType(candidate.itemType),
-            sourceSessionId: window.sessionId,
-            sourceMessageId: message.messageId,
-            sourceText: message.content.slice(0, SOURCE_TEXT_LIMIT),
-            proposedInsight: candidate.content,
-            confidence: candidate.confidence,
-            sourceRefs: [
-              { sourceType: "session", sourceRef: window.sessionId },
-              { sourceType: "manual", sourceRef: message.messageId },
-            ],
-            metadata: {
-              origin: "precompaction_flush",
-              sourceHash: window.sourceHash,
-              learnedMemoryItemType: candidate.itemType,
-            },
+    const messages = await this.readEligibleMessages(window);
+    const allowed = new Map<OperatorWindowMessage, boolean>();
+    let skip: Set<string> | undefined;
+    for (const candidate of compactionCandidates(messages, window.local === true)) {
+      const { message, lesson } = candidate;
+      if (!allowed.has(message)) allowed.set(message, await this.isAllowedSource(window, message));
+      if (!allowed.get(message)) continue;
+      skip ??= await this.readSkipSet(window);
+      const normalized = normalizeMemoryLifecycleText(candidate.content);
+      if (skip.has(normalized)) continue;
+      if ((await this.scan(window, message.messageId, candidate.content)).blocked) continue;
+      await this.deps.propose(
+        {
+          workspaceId: window.workspaceId,
+          candidateType: candidate.candidateType,
+          sourceSessionId: window.sessionId,
+          sourceMessageId: message.messageId,
+          sourceText: window.local ? candidate.content : message.content.slice(0, SOURCE_TEXT_LIMIT),
+          proposedInsight: candidate.content,
+          confidence: candidate.confidence,
+          sourceRefs: [
+            { sourceType: "session", sourceRef: window.sessionId },
+            ...(lesson && message.turnId ? [{ sourceType: "turn" as const, sourceRef: message.turnId }] : []),
+            { sourceType: "manual", sourceRef: message.messageId },
+          ],
+          metadata: {
+            origin: "precompaction_flush",
+            sourceHash: window.sourceHash,
+            ...(lesson
+              ? {
+                  compactionLesson: lesson,
+                  sourceMessageHash: createHash("sha256").update(message.content).digest("hex"),
+                }
+              : { learnedMemoryItemType: candidate.itemType }),
           },
-          PRECOMPACTION_FLUSH_ACTOR,
-          "agent_proposed",
-          { deferEmbedding: true },
-        );
-        skip.add(normalized);
-        remaining -= 1;
-      }
+        },
+        PRECOMPACTION_FLUSH_ACTOR,
+        "agent_proposed",
+        { deferEmbedding: true },
+      );
+      skip.add(normalized);
+      if (--remaining === 0) return;
     }
   }
 
@@ -204,7 +234,8 @@ export async function readOperatorWindowMessages(
     const trace = await Promise.resolve()
       .then(() => sources.traces.get(turnId))
       .catch(() => undefined);
-    if (!trace?.userMessageId || trace.sessionId !== window.sessionId) continue;
+    if (!trace?.userMessageId || trace.sessionId !== window.sessionId || !turnMaySaveMemory(trace)) continue;
+    if (window.local && trace.status !== "completed") continue;
     const messageId = trace.userMessageId;
     if (isGoalStepMessageId(messageId)) continue;
     const stored = await sources.readStoredMessage(messageId, window.sessionId);
@@ -216,7 +247,7 @@ export async function readOperatorWindowMessages(
       messageId,
     });
     if (source?.sourceHash !== createHash("sha256").update(stored.content).digest("hex")) continue;
-    messages.push({ messageId, content: stored.content });
+    messages.push({ messageId, turnId, content: stored.content });
   }
   return messages;
 }

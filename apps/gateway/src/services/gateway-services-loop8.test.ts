@@ -2,7 +2,7 @@ import { createSkillImportSettings } from "./skill-import-settings.test-support.
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type { ApprovalCreateInput, ApprovalRequest, LoadedSkill, ToolCatalogEntry } from "@goatcitadel/contracts";
 import { createSqliteAsyncStorage, Storage } from "@goatcitadel/storage";
 import { CapabilitySystemService } from "./capability-system-service.js";
@@ -20,6 +20,9 @@ import type { SecretStoreService } from "./secret-store-service.js";
 import type { ServiceContext } from "./service-context.js";
 import { SkillImportService } from "./skill-import-service.js";
 import { getSettings, updateSettings, type SettingsRuntimeDependencies } from "./settings-auth-service.js";
+import { MIGRATED_SNAPSHOT_WARMUP_TIMEOUT_MS, warmSqliteSchemaTemplate } from "./migrated-snapshot.test-support.js";
+
+beforeAll(warmSqliteSchemaTemplate, MIGRATED_SNAPSHOT_WARMUP_TIMEOUT_MS);
 
 // Keep provider fixtures explicit; real transport tests use the pinned implementation.
 vi.mock("./llm-provider-fetch.js", () => ({

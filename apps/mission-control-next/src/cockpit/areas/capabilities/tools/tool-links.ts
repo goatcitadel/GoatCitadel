@@ -1,4 +1,4 @@
-import { toolGroupForTool, type ToolGroupId } from "@goatcitadel/contracts";
+import type { ToolGroupId } from "@goatcitadel/contracts";
 
 /** The Tools tab, without a panel open. */
 export const TOOLS_HREF = "/capabilities/tools";
@@ -11,10 +11,15 @@ export function toolGroupItemHref(groupId: ToolGroupId): string {
   return `${TOOLS_HREF}?item=${encodeURIComponent(`${TOOL_ITEM_PREFIX}${groupId}`)}`;
 }
 
-/** The address of the group panel a built-in tool is in, or of the Tools tab for a tool in no group (a connector's). */
-export function toolHref(toolName: string): string {
-  const group = toolGroupForTool(toolName);
-  return group ? toolGroupItemHref(group.id) : TOOLS_HREF;
+/** The start of `?item=` that names one built-in tool. The Tools tab opens the group it is in. */
+export const TOOL_NAME_PREFIX = "tool:";
+
+/**
+ * The address of one tool, for startup code that moves old links: it leaves finding the group, and the list of every
+ * tool that takes, to the Tools tab. Everything else links to the group itself with `toolHref`.
+ */
+export function toolItemHref(toolName: string): string {
+  return `${TOOLS_HREF}?item=${encodeURIComponent(`${TOOL_NAME_PREFIX}${toolName}`)}`;
 }
 
 /** The tool name in a Library tool record id (`tool:<name>`). An id without the prefix is already a name. */

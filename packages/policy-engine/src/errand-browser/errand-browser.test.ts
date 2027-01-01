@@ -24,14 +24,14 @@ const ERRAND_TEST_NAVIGATION_TIMEOUT_MS = 15_000;
 const ERRAND_TEST_LAUNCH_TIMEOUT_MS = 20_000;
 /** Image probes resolve on their own within 5 s each; this bound only catches a page that stops answering. */
 const ERRAND_TEST_PROBE_TIMEOUT_MS = 10_000;
-const ERRAND_TEST_CLOSE_TIMEOUT_MS = 10_000;
+const ERRAND_TEST_CLOSE_TIMEOUT_MS = process.platform === "win32" ? 90_000 : 10_000;
 const ERRAND_TEST_READ_TIMEOUT_MS = 10_000;
 /**
  * The managed-egress test's budget stays above the sum of its step bounds (3 launches, 6 navigations, 2 new tabs,
- * 4 image probes, 5 page reads, the egress proxy start and 4 closes: 320 s). A slow runner then gets the time each step
+ * 4 image probes, 5 page reads, the egress proxy start and 4 closes). A slow runner then gets the time each step
  * allows, and a stall fails with that step's name rather than a bare test timeout.
  */
-const ERRAND_EGRESS_TEST_TIMEOUT_MS = 340_000;
+const ERRAND_EGRESS_TEST_TIMEOUT_MS = 300_000 + 4 * ERRAND_TEST_CLOSE_TIMEOUT_MS;
 
 /** Bound one step so a stall fails with the step's name instead of a bare test timeout. */
 async function step<T>(name: string, ms: number, run: () => Promise<T>): Promise<T> {
@@ -1091,7 +1091,7 @@ describe("errand browser launcher", () => {
     });
     expect(browser.isClosed()).toBe(false);
     await browser.page().close();
-    await step("notify on last page close", ERRAND_TEST_CLOSE_TIMEOUT_MS, () => closed);
+    await step("notify on last page close", 10_000, () => closed);
     await browser.close();
     expect(calls).toBe(1);
     expect(browser.isClosed()).toBe(true);

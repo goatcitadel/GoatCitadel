@@ -31,7 +31,7 @@ interface ChatMemoryCaptureDependencies {
   readonly evidence?: Pick<EvidenceEnvelopeService, "createEnvelope">;
   readonly learned: Pick<ChatLearnedMemoryService, "listChatSessionLearnedMemory" | "extractAndPersistLearnedMemory">;
   readonly writeGate?: MemoryWriteGateService;
-  resolveLearnedMemoryPolicy(sessionId: string): Promise<{ allowWrite: boolean }>;
+  resolveLearnedMemoryPolicy(sessionId: string, messageId?: string): Promise<{ allowWrite: boolean }>;
   resolveSessionWorkspaceId?: (sessionId: string) => Promise<string | undefined>;
   isLearningRecallEnabled?: () => Promise<boolean>;
 }
@@ -67,7 +67,7 @@ export class ChatMemoryCaptureService {
     if (isGoalStepMessageId(input.messageId)) return;
     const storage = this.deps.recallStorage;
     if (!storage?.chatTurnTraces || !this.deps.learnings || !(await this.deps.isLearningRecallEnabled?.())) return;
-    if (!(await this.deps.resolveLearnedMemoryPolicy(input.sessionId)).allowWrite) return;
+    if (!(await this.deps.resolveLearnedMemoryPolicy(input.sessionId, input.messageId)).allowWrite) return;
     const trace = await storage.chatTurnTraces.get(input.turnId);
     if (
       trace.sessionId !== input.sessionId ||
@@ -129,7 +129,7 @@ export class ChatMemoryCaptureService {
     },
   ): Promise<void> {
     if (source.role === "user" && isGoalStepMessageId(source.sourceRef)) return;
-    const policy = await this.deps.resolveLearnedMemoryPolicy(sessionId);
+    const policy = await this.deps.resolveLearnedMemoryPolicy(sessionId, source.sourceRef);
     if (!policy.allowWrite) {
       return;
     }

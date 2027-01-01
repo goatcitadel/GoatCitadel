@@ -7,7 +7,6 @@ import {
   admitMeshNode,
   appendEvents,
   buildEventChain,
-  readWorkload,
   sha256Utf8,
   transcriptDeltaPayload,
   type LeaseBinding,
@@ -21,8 +20,9 @@ import type { WorkerRunConfig, ConnectedWorkerStage } from "./worker-runtime-con
 import { WorkerWireClient } from "./worker-wire-client.js";
 import { WorkerAssignmentLeaseOwner } from "./worker-assignment-lease-owner.js";
 import { runWorkerChatWorkflow } from "./worker-chat-workflow.js";
-import { withRenewingWorkerLease } from "./worker-execution-lease.js";
-import { callWorkerArtifact, publishWorkerChatArtifact } from "./worker-artifact-publication.js";
+import { callLeasedWorkerArtifact } from "./worker-artifact-lease.js";
+import { readLeasedWorkerWorkload } from "./worker-workload-lease.js";
+import { publishWorkerChatArtifact } from "./worker-artifact-publication.js";
 import { WorkerTerminalSettlement } from "./worker-terminal-settlement.js";
 import type { WorkerMeshCapabilityRuntime } from "./worker-mesh-capability-runtime.js";
 import { withWorkerMeshAssignmentPump } from "./worker-mesh-assignment-pump.js";
@@ -55,8 +55,12 @@ const PROTOCOL_PROBE_TRANSCRIPT = Object.freeze([
 
 export async function runConnectedWorker(
   config: WorkerRunConfig,
-  options: { readonly signal?: AbortSignal; readonly protectedKeys?: WorkerProtectedKeyOwner;
-    readonly meshCapabilities?: WorkerMeshCapabilityRuntime; readonly nativeRuntime?: WorkerNativeContinuationOwner } = {},
+  options: {
+    readonly signal?: AbortSignal;
+    readonly protectedKeys?: WorkerProtectedKeyOwner;
+    readonly meshCapabilities?: WorkerMeshCapabilityRuntime;
+    readonly nativeRuntime?: WorkerNativeContinuationOwner;
+  } = {},
 ): Promise<ConnectedWorkerReport> {
   options.signal?.throwIfAborted();
   const state = createFileWorkerDurableState(config.stateDir);
@@ -113,24 +117,46 @@ export async function runConnectedWorker(
     return report(config, "completed", stages, admitted, observed, vault);
   }
   if (options.meshCapabilities) {
-    const mesh = await options.meshCapabilities.recover({ context, state, signal: options.signal,
-      workspaceId: config.ticket.executionWorkspaceId, nodeId: config.ticket.nodeId });
+    const mesh = await options.meshCapabilities.recover({
+      context,
+      state,
+      signal: options.signal,
+      workspaceId: config.ticket.executionWorkspaceId,
+      nodeId: config.ticket.nodeId,
+    });
     if (mesh.status === "settled") {
       observed["meshInvocation"] = mesh;
       if (!mesh.manualReconciliationRequired) stages.push("complete");
-      return report(config, mesh.manualReconciliationRequired ? "stopped" : "completed", stages, admitted, observed, vault);
+      return report(
+        config,
+        mesh.manualReconciliationRequired ? "stopped" : "completed",
+        stages,
+        admitted,
+        observed,
+        vault,
+      );
     }
   }
-  const assignment = (scope: RouteContext, signal = options.signal) => runConnectedAssignment(config, scope, state, vault, stages, observed, options.nativeRuntime, signal);
+  const assignment = (scope: RouteContext, signal = options.signal) =>
+    runConnectedAssignment(config, scope, state, vault, stages, observed, options.nativeRuntime, signal);
   let outcome: ConnectedWorkerReport["outcome"];
   if (options.meshCapabilities) {
     const runtime = options.meshCapabilities;
-    const scopedContext = (signal: AbortSignal): RouteContext => ({ ...context, client: new WorkerWireClient(config.transport, signal) });
+    const scopedContext = (signal: AbortSignal): RouteContext => ({
+      ...context,
+      client: new WorkerWireClient(config.transport, signal),
+    });
     outcome = await withWorkerMeshAssignmentPump({
       signal: options.signal,
       assignment: (signal) => assignment(scopedContext(signal), signal),
-      mesh: (signal) => runtime.runNext({ context: scopedContext(signal), state, signal,
-        workspaceId: config.ticket.executionWorkspaceId, nodeId: config.ticket.nodeId }),
+      mesh: (signal) =>
+        runtime.runNext({
+          context: scopedContext(signal),
+          state,
+          signal,
+          workspaceId: config.ticket.executionWorkspaceId,
+          nodeId: config.ticket.nodeId,
+        }),
       onSettlement: (mesh) => {
         observed["meshInvocation"] = mesh;
         observed["meshSettlementCount"] = Number(observed["meshSettlementCount"] ?? 0) + 1;
@@ -164,13 +190,29 @@ async function runConnectedAssignment(
   stages.push("claim");
   if (config.stopAfter === "claim") return "stopped";
 
-  let workload = await readWorkload(context, lease, `workload:${lease.assignmentId}:${String(lease.leaseRevision)}`);
+  const initial = await readLeasedWorkerWorkload({
+    context,
+    owner: leaseOwner,
+    lease,
+    observed,
+    signal,
+    key: (held) => `workload:${held.assignmentId}:${String(held.leaseRevision)}`,
+  });
+  lease = initial.lease;
+  let workload = initial.workload;
   observed["workloadSha256"] = (workload.body["workload"] as Record<string, unknown> | undefined)?.["workloadSha256"];
   stages.push("workload");
   if (config.stopAfter === "workload") return "stopped";
 
-  const nativeRoute = await routeWorkerNativeContinuation({ workload: workload.body["workload"] as Record<string, unknown>, context,
-    lease, owner: leaseOwner, nativeRuntime: config.executionMode === "protocol_probe" ? undefined : nativeRuntime, signal, observed });
+  const nativeRoute = await routeWorkerNativeContinuation({
+    workload: workload.body["workload"] as Record<string, unknown>,
+    context,
+    lease,
+    owner: leaseOwner,
+    nativeRuntime: config.executionMode === "protocol_probe" ? undefined : nativeRuntime,
+    signal,
+    observed,
+  });
   if (nativeRoute.kind === "waiting") return "stopped";
   lease = nativeRoute.lease;
   workload = { ...workload, body: { ...workload.body, workload: nativeRoute.workload } };
@@ -212,16 +254,23 @@ async function runConnectedAssignment(
   if (config.stopAfter === "events") return "stopped";
   let completedArtifact: { resultSha256: string; outputManifestSha256: string } | undefined;
   if (config.executionMode !== "protocol_probe") {
+    const replayBudget = { used: false };
     completedArtifact = await publishWorkerChatArtifact({
       state,
       lease,
       workload: workload.body["workload"] as Record<string, unknown>,
       lines: transcript,
       call: async (phase, submission) => {
-        const publication = await withRenewingWorkerLease(
-          { context, owner: leaseOwner, lease: lease!, workerSentThrough: chain.finalSequence, observed },
-          async (current, signal) => await callWorkerArtifact(context, current, phase, submission, signal),
-        );
+        const publication = await callLeasedWorkerArtifact({
+          context,
+          owner: leaseOwner,
+          lease: lease!,
+          workerSentThrough: chain.finalSequence,
+          observed,
+          phase,
+          submission,
+          replayBudget,
+        });
         lease = publication.lease;
         return publication.value;
       },
@@ -231,7 +280,11 @@ async function runConnectedAssignment(
     if (config.stopAfter === "artifact") return "stopped";
   }
   const { lease: rotated, control } = await renewWorkerLeaseControl({
-    context, owner: leaseOwner, lease, workerSentThrough: chain.finalSequence, observed,
+    context,
+    owner: leaseOwner,
+    lease,
+    workerSentThrough: chain.finalSequence,
+    observed,
   });
   const controlDisposition = String(control.body["disposition"]);
   observed["control"] = controlDisposition;
@@ -364,8 +417,13 @@ export async function shipTranscript(
     if (batch.length === 0) continue;
     // Outbox persistence can outlive the previous parent heartbeat fence.
     // Re-enter exact authority after those writes and before every batch.
-    const refreshed = await renewWorkerLeaseControl({ context, owner, lease, observed,
-      workerSentThrough: Math.max(owner.workerSentThrough(), outbox.ackWatermark()) });
+    const refreshed = await renewWorkerLeaseControl({
+      context,
+      owner,
+      lease,
+      observed,
+      workerSentThrough: Math.max(owner.workerSentThrough(), outbox.ackWatermark()),
+    });
     if (refreshed.control.body.disposition !== "active")
       throw new Error("Worker transcript publication was cancelled or is no longer active.");
     lease = refreshed.lease;

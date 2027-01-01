@@ -1,6 +1,7 @@
 #Requires -Version 5.1
 $ErrorActionPreference = 'Stop'
 Set-StrictMode -Version Latest
+. (Join-Path $PSScriptRoot 'broker-maintenance.fixture.ps1')
 Add-Type -TypeDefinition ([IO.File]::ReadAllText((Join-Path $PSScriptRoot 'broker-image-maintenance.cs')))
 $leaseType = [GoatCitadel.RemoteWorker.BrokerCoordinator.ImageMaintenanceLease]
 $root = Join-Path ([IO.Path]::GetTempPath()) ('goat-broker-image-test-' + [guid]::NewGuid().ToString('N'))
@@ -29,6 +30,7 @@ $newHash = Hash-Bytes $replacement
 $lease = $null
 try {
   [IO.File]::WriteAllBytes($path, $original)
+  Protect-BrokerFixtureAcl $path
   $sddl = (Get-Acl -LiteralPath $path).Sddl
   $state = Join-Path $root 'state-v1'
   $null = New-Item -ItemType Directory -Path $state
@@ -39,6 +41,7 @@ try {
   Check ($lease.CurrentSha256 -eq $oldHash) 'preflight preserved original'
   $lease.Dispose(); $lease = $null
   Expect-Refusal { $leaseType::Open($path, $newHash, $sddl, $true) } 'wrong installed hash'
+  Expect-Refusal { $leaseType::Open($path, $oldHash, 'O:SYD:P(A;;FR;;;SY)', $true) } 'wrong installed security'
   $lease = $leaseType::Open($path, $oldHash, $sddl, $true)
   $identity = $lease.Identity
   $security = $lease.SecuritySddl
@@ -65,6 +68,7 @@ try {
   Expect-Refusal { $leaseType::Open($sentinel, $oldHash, $sddl, $true) } 'state or arbitrary files cannot be updated'
   $client = Join-Path $root 'GoatCitadelRemoteWorkerProvisionerClient.exe'
   [IO.File]::WriteAllBytes($client, $original)
+  Protect-BrokerFixtureAcl $client
   $clientSddl = (Get-Acl -LiteralPath $client).Sddl
   Expect-Refusal { $leaseType::Open($client, $oldHash, $clientSddl, $true) } 'ordinary maintenance cannot write client'
   Expect-Refusal { $leaseType::OpenClientReplacement($path, $oldHash, $sddl) } 'explicit client maintenance refuses signer or arbitrary files'

@@ -1,3 +1,4 @@
+import { describeWorkerModels as describeOwnModels } from "./agent-model-runtime.js";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
@@ -23,6 +24,7 @@ import { commitDurableWakeTransition } from "./durable-wake-transition-service.j
 import { MIGRATED_DATABASE_WARMUP_TIMEOUT_MS, warmMigratedDatabase } from "./migrated-database.test-support.js";
 import { openOnMigratedFile } from "./migrated-snapshot.test-support.js";
 
+const describeWorkerModels = async () => [];
 beforeAll(warmMigratedDatabase, MIGRATED_DATABASE_WARMUP_TIMEOUT_MS);
 
 const opened: { root: string; db: Storage }[] = [];
@@ -284,7 +286,10 @@ describe("active-turn delegation confirmation", () => {
     const h = fixture();
     const runDelegation = vi.fn();
     expect(
-      await resolveConfirmedDelegation({ storage: h.storage, runDelegation }, { ...input(h), subagentPolicy: "off" }),
+      await resolveConfirmedDelegation(
+        { storage: h.storage, describeWorkerModels, runDelegation },
+        { ...input(h), subagentPolicy: "off" },
+      ),
     ).toBeUndefined();
     expect(runDelegation).not.toHaveBeenCalled();
   });
@@ -309,7 +314,7 @@ describe("active-turn delegation confirmation", () => {
         payload: { ...run.payload, requestActor },
       });
       const outcome = await resolveConfirmedDelegation(
-        { storage: h.storage, runDelegation: vi.fn() },
+        { storage: h.storage, describeWorkerModels, runDelegation: vi.fn() },
         { ...input(h), capabilityProfile: undefined, ...change },
       );
       expect(outcome !== undefined).toBe(asks);
@@ -321,7 +326,7 @@ describe("active-turn delegation confirmation", () => {
     const runDelegation = vi.fn(
       async () => ({ runId: "delegation", steps: [], citations: [], stitchedOutput: "QA result" }) as never,
     );
-    const host = { storage: h.storage, runDelegation };
+    const host = { storage: h.storage, describeWorkerModels, runDelegation };
     const first = await resolveConfirmedDelegation(host, request);
     expect(first).toMatchObject({ prompt: { title: "Delegate this task?" } });
     if (!first || !("prompt" in first)) throw new Error("missing prompt");
@@ -357,13 +362,36 @@ describe("active-turn delegation confirmation", () => {
     await closeChatTurnToolUse(h.storage, request.sessionId, request.turnId, denial);
     await expect(resolveConfirmedDelegation({ ...host, storage: h.storage }, request)).rejects.toThrow("You denied");
   });
+  it("names the model of a worker whose agent has its own", async () => {
+    const h = fixture();
+    const qa = BUILTIN_AGENT_PROFILES.find((seed) => seed.roleId === "qa")!;
+    h.db.agentProfiles.seedBuiltins(BUILTIN_AGENT_PROFILES);
+    h.db.agentProfiles.update(qa.agentId, { model: { providerId: "careful", model: "careful-1" } });
+    const request = { ...input(h), content: "Ask Coder and QA to check this plan." };
+    const { providerId, model } = request;
+    const provider = {
+      providerId: "careful",
+      label: "Careful",
+      baseUrl: "https://careful.example.com",
+      hasApiKey: true,
+    };
+    const llmService = { getRuntimeConfig: () => ({ activeProviderId: providerId, providers: [provider] }) } as never;
+    const host = {
+      storage: h.storage,
+      runDelegation: vi.fn(),
+      describeWorkerModels: describeOwnModels.bind(undefined, llmService, async () => ({ providerId, model })),
+    };
+    const first = await resolveConfirmedDelegation(host, request);
+    if (!first || !("prompt" in first)) throw new Error("missing prompt");
+    expect(first.prompt.question).toContain("Use coder, qa for this task? Own models: qa on careful-1.");
+  });
   it("leaves archived roles out of its own plan, says so, and answers directly when none is left", async () => {
     const h = fixture();
     const qa = BUILTIN_AGENT_PROFILES.find((seed) => seed.roleId === "qa")!;
     h.db.agentProfiles.seedBuiltins(BUILTIN_AGENT_PROFILES);
     h.db.agentProfiles.archive(qa.agentId, {});
     const runDelegation = vi.fn();
-    const host = { storage: h.storage, runDelegation };
+    const host = { storage: h.storage, describeWorkerModels, runDelegation };
     // The only role is archived: an ordinary message must still get an ordinary answer.
     expect(await resolveConfirmedDelegation(host, input(h))).toBeUndefined();
     expect(
@@ -387,7 +415,7 @@ describe("active-turn delegation confirmation", () => {
     const h = fixture();
     const request = input(h);
     const runDelegation = vi.fn();
-    const host = { storage: h.storage, runDelegation };
+    const host = { storage: h.storage, describeWorkerModels, runDelegation };
     const first = await resolveConfirmedDelegation(host, request);
     if (!first || !("prompt" in first)) throw new Error("missing prompt");
     const run = await h.storage.durableRuns.getRun(h.parent.runId);
@@ -410,7 +438,10 @@ describe("active-turn delegation confirmation", () => {
 
   it("commits the confirmed parent trace and wake together, rejecting stale or failed wakes", async () => {
     const h = fixture();
-    const prompt = await resolveConfirmedDelegation({ storage: h.storage, runDelegation: vi.fn() }, input(h));
+    const prompt = await resolveConfirmedDelegation(
+      { storage: h.storage, describeWorkerModels, runDelegation: vi.fn() },
+      input(h),
+    );
     if (!prompt || !("prompt" in prompt)) throw new Error("missing prompt");
     h.db.chatDelegationRuns.create({
       runId: "confirmed-run",
@@ -464,7 +495,10 @@ describe("active-turn delegation confirmation", () => {
 
   it("recovers a child completed before its parent parked, without waking an unsettled generation", async () => {
     const h = fixture();
-    const prompt = await resolveConfirmedDelegation({ storage: h.storage, runDelegation: vi.fn() }, input(h));
+    const prompt = await resolveConfirmedDelegation(
+      { storage: h.storage, describeWorkerModels, runDelegation: vi.fn() },
+      input(h),
+    );
     if (!prompt || !("prompt" in prompt)) throw new Error("missing prompt");
     h.db.chatDelegationRuns.create({
       runId: "confirmed-run",

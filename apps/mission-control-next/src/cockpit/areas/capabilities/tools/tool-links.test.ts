@@ -1,11 +1,12 @@
 import { describe, expect, it } from "vitest";
 import { connectorIdFromSource, connectorPanelSource } from "../connectors/connector-links";
-import { TOOLS_HREF, toolGroupItemHref, toolHref, toolNameFromCapabilityId } from "./tool-links";
+import { TOOLS_HREF, toolGroupItemHref, toolItemHref, toolNameFromCapabilityId } from "./tool-links";
 import {
   TOOL_PANEL_SOURCE_PREFIX,
   toolBlockHref,
   toolGroupIdFromSearch,
   toolGroupIdFromSource,
+  toolHref,
   toolPanelSource,
 } from "./tool-panel-links";
 
@@ -51,6 +52,14 @@ describe("the address of one tool", () => {
     expect(toolHref("")).toBe("/capabilities/tools");
     // An inherited property name is not a tool.
     expect(toolHref("constructor")).toBe("/capabilities/tools");
+  });
+
+  it("is read back as the group the tool belongs to", () => {
+    const groupOf = (tool: string) => toolGroupIdFromSearch(toolItemHref(tool).split("?")[1]);
+    expect(toolItemHref("fs.read")).toBe("/capabilities/tools?item=tool%3Afs.read");
+    expect(groupOf("fs.read")).toBe("files");
+    expect(groupOf("shell.exec")).toBe("shell_and_code");
+    for (const tool of ["linear.create_issue", "", "constructor"]) expect(groupOf(tool)).toBeUndefined();
   });
 
   it("reads the tool name out of a Library tool record id", () => {

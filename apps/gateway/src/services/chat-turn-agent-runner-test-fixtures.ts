@@ -636,6 +636,7 @@ export function createExecuteToolCallForTest(input: {
   const orchestrator = new ChatTurnAgentRunner({
     storage: input.storage ?? (createMockStorage() as never),
     listToolCatalog: () => createToolCatalog(input.toolNames),
+    readRunUseUsd: async () => 0,
     createChatCompletion: async (): Promise<ChatCompletionResponse> => ({
       model: "glm-5",
       choices: [{ index: 0, message: { role: "assistant", content: "" } }],

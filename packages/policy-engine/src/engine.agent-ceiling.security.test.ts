@@ -253,4 +253,27 @@ describe("agent tool ceiling", () => {
     });
     expect(result).toMatchObject({ outcome: "blocked" });
   });
+
+  it.each([
+    ["read_only", ["memory.write", "memory.upsert"], ["memory.read", "memory.search", "session.search", "time.now"]],
+    [
+      "off",
+      ["memory.write", "memory.upsert", "memory.read", "memory.search", "session.search", "session.history"],
+      ["time.now"],
+    ],
+  ] as const)("keeps memory %s, whatever else would allow it", async (memory, blocked, allowed) => {
+    const limits = ceiling({ memory });
+    for (const [, approvalMode, grants, context] of LIFTS) {
+      const engine = engineWith({ tools: { approvalMode }, grants });
+      for (const tool of blocked)
+        expect(await engine.evaluateAccess(request(tool, limits, context)), tool).toMatchObject(DENIED);
+    }
+    for (const tool of allowed)
+      expect((await engineWith().evaluateAccess(request(tool, limits))).allowed, tool).toBe(true);
+  });
+
+  it("can't get memory back from another layer that allows the tool", async () => {
+    const limits = ceiling({ memory: "off" }, { allow: ["memory.*"] });
+    expect(await engineWith().evaluateAccess(request("memory.search", limits))).toMatchObject(DENIED);
+  });
 });

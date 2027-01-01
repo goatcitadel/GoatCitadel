@@ -402,6 +402,7 @@ export interface MemoryEmbeddingsLifecycle {
 export function installMemoryEmbeddingReindex(
   host: MemoryEmbeddingReindexHost,
   ready: MemoryEmbeddingReindexDeps["ready"],
+  foregroundBusy: () => boolean = () => false,
 ): MemoryEmbeddingsLifecycle {
   const runtime = host.memoryEmbeddingRuntime;
   const service: MemoryEmbeddingReindexService = new MemoryEmbeddingReindexService({
@@ -416,7 +417,8 @@ export function installMemoryEmbeddingReindex(
         modelUsageAttribution: { workspaceId, utilityKind: "memory_embedding_reindex" },
       }),
     target: () => currentEmbeddingProfile(),
-    ready,
+    // Pause repair between chunks, never the query embedding needed by the foreground turn.
+    ready: () => ready() && !foregroundBusy(),
     onFailure: (error) =>
       log.warn("Memory re-index stopped; it resumes on the next boot or model change.", {
         errorClass: error instanceof Error ? error.name : typeof error,

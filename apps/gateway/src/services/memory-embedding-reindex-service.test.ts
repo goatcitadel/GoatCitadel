@@ -677,6 +677,8 @@ describe("installMemoryEmbeddingReindex", () => {
       order.push("count");
       return { current: 3, stale: 0, total: 3 };
     });
+    let foreground = true;
+    const active = vi.fn(() => foreground);
     const lifecycle = installMemoryEmbeddingReindex(
       {
         storage: {
@@ -699,17 +701,23 @@ describe("installMemoryEmbeddingReindex", () => {
         },
       },
       () => true,
+      active,
     );
     await lifecycle.init();
+    await vi.waitFor(() => expect(active).toHaveBeenCalled());
+    expect(countEmbeddingProfiles).not.toHaveBeenCalled();
+    foreground = false;
     const targetProfileId = "llamacpp:fixture:8:goatcitadel-embedding-v1";
-    await vi.waitFor(() =>
-      expect(readMemoryEmbeddingsStatus({ config, env: {} }).reindex).toEqual({
-        state: "idle",
-        targetProfileId,
-        current: 3,
-        stale: 0,
-        total: 3,
-      }),
+    await vi.waitFor(
+      () =>
+        expect(readMemoryEmbeddingsStatus({ config, env: {} }).reindex).toEqual({
+          state: "idle",
+          targetProfileId,
+          current: 3,
+          stale: 0,
+          total: 3,
+        }),
+      { timeout: 4000 },
     );
     expect(countEmbeddingProfiles).toHaveBeenCalledWith({ targetProfileId, targetDimensions: 8 });
     await lifecycle.close();

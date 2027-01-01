@@ -20,7 +20,7 @@ import { isAwaitingApprovedReceipt, toolRunTarget, type ToolRunTarget } from "./
 import { toolRunDuration, toolRunLineChanges } from "./chat-tool-run-change-stats";
 import { presentToolRunStatus } from "./chat-vocabulary";
 import { failureLine, failureReason } from "./code-mode-request-copy";
-import { toolHref } from "../capabilities/tools/tool-links";
+import { toolHref } from "../capabilities/tools/tool-panel-links";
 import { presentErrorText } from "../../lib/present-error";
 import { NativeOwnerLink } from "../../ui/NativeOwnerLink";
 import { RecordedErrorDetails } from "../../ui/RecordedErrorDetails";

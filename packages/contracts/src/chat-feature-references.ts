@@ -1,5 +1,6 @@
 import { z } from "zod";
 import { FrozenChatAgentSchema } from "./agent-runtime.js";
+import { AgentToolCeilingSchema } from "./agent-tool-ceiling.js";
 import { hasDistinctChatProviderFallbackTargets, MAX_CHAT_PROVIDER_FALLBACKS } from "./chat.js";
 import { assertWorkPassportRecord, type WorkPassportRecord } from "./work-passport.js";
 
@@ -395,8 +396,18 @@ export const chatTurnFeatureReferencesSchema = z
         }
       })
       .optional(),
-    /** The chat's agent as it was when this turn was admitted. Guidance only; it grants nothing. */
+    /** Skills this turn went without, so its answer can say so. */
+    skippedSkills: z
+      .array(
+        z.object({ skill: z.string().min(1).max(200), reason: z.enum(["not_in_agent_list", "not_loaded"]) }).strict(),
+      )
+      .min(1)
+      .max(64)
+      .optional(),
+    /** The chat's agent as it was when this turn was admitted. Its limits only narrow; it grants nothing. */
     agent: FrozenChatAgentSchema.optional(),
+    /** The limits of the chat's agent for a heartbeat, which runs without the agent itself. */
+    agentCeiling: AgentToolCeilingSchema.optional(),
     explicitContext: z.object({ snapshotId: identifier, snapshotHash: digest }).strict().optional(),
     /** Turn-scoped workspace snapshot evidence; it grants no filesystem or tool authority. */
     workspaceSnapshot: workspaceSnapshotRecord.optional(),

@@ -67,6 +67,91 @@ function createHarness(responses: ChatCompletionResponse[] = []) {
 }
 
 describe("BackgroundReviewService evidence-only contract", () => {
+  it.each([
+    ["studio", "Qwen", true, 120_000, undefined],
+    ["llamacpp", "Qwen", false, 15_000, undefined],
+    ["openai-codex", "gpt-5.4", false, 60_000, undefined],
+    ["studio", "Qwen", true, 3_000, 3_000],
+  ] as const)(
+    "honors the selected %s review's %s deadline (local %s, %i ms)",
+    async (providerId, model, local, deadline, override) => {
+      vi.useFakeTimers();
+      try {
+        const start = vi.fn(
+          (request: ChatCompletionRequest) =>
+            new Promise<ChatCompletionResponse>((_resolve, reject) => {
+              request.signal!.addEventListener("abort", () => reject(request.signal!.reason), { once: true });
+            }),
+        );
+        const service = new BackgroundReviewService({
+          createChatCompletion: start,
+          resolveModelRoute: async () => ({ providerId, model, local, apiStyle: "openai-chat-completions" }),
+          timeoutMs: override,
+        });
+        const result = service.extractMemoryFacts("I prefer concise answers.");
+        await vi.advanceTimersByTimeAsync(deadline - 1);
+        const request = start.mock.calls[0]![0];
+        expect(request.timeoutMs).toBe(local ? deadline : undefined);
+        expect(request.signal!.aborted).toBe(false);
+        await vi.advanceTimersByTimeAsync(1);
+        expect(request.signal!.aborted).toBe(true);
+        await expect(result).resolves.toEqual([]);
+        expect(start).toHaveBeenCalledTimes(1);
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
+  it("accepts a late local answer and immediately yields the next review to foreground Chat", async () => {
+    vi.useFakeTimers();
+    try {
+      const createChatCompletion = vi.fn(
+        (request: ChatCompletionRequest) =>
+          new Promise<ChatCompletionResponse>((resolve, reject) => {
+            const timer = setTimeout(
+              () =>
+                resolve(
+                  modelResponse(
+                    factsPayload([{ kind: "preference", content: "Prefers concise answers", confidence: 0.9 }]),
+                  ),
+                ),
+              75_000,
+            );
+            request.signal!.addEventListener(
+              "abort",
+              () => {
+                clearTimeout(timer);
+                reject(request.signal!.reason);
+              },
+              { once: true },
+            );
+          }),
+      );
+      const service = new BackgroundReviewService({
+        createChatCompletion,
+        resolveModelRoute: async () => ({
+          providerId: "studio",
+          model: "Qwen",
+          local: true,
+          apiStyle: "openai-chat-completions",
+        }),
+      });
+      const result = service.extractMemoryFacts("I prefer concise answers.");
+      await vi.advanceTimersByTimeAsync(75_000);
+      await expect(result).resolves.toMatchObject([{ content: "Prefers concise answers" }]);
+      const controller = new AbortController();
+      const draft = service.suggestSkill("This is a checklist.", controller.signal);
+      await vi.advanceTimersByTimeAsync(100);
+      controller.abort();
+      expect(createChatCompletion.mock.calls[1]![0].signal!.aborted).toBe(true);
+      await expect(draft).resolves.toMatchObject({ shouldAuthor: false });
+      expect(vi.getTimerCount()).toBe(0);
+    } finally {
+      vi.useRealTimers();
+    }
+  });
+
   it("requires known pricing for a bounded reservation and preserves an actual local zero", () => {
     const input = {
       stage: "memory" as const,

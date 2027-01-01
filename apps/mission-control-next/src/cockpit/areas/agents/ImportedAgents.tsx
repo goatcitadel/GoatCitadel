@@ -21,9 +21,10 @@ import { Dialog } from "../../ui/Dialog";
 import { EmptyState } from "../../ui/EmptyState";
 import { Field } from "../../ui/Field";
 import { TechnicalDetails } from "../../ui/TechnicalDetails";
-import { AGENT_CATALOG_STATE, AGENT_PARSE_STATUS } from "./library-vocabulary";
+import { AGENT_CATALOG_STATE, AGENT_PARSE_STATUS } from "../library/library-vocabulary";
+import { importedAgentHref } from "./agents-links";
 
-export function LibraryImportedAgents({ workspaceId }: { workspaceId: string }) {
+export function ImportedAgents({ workspaceId }: { workspaceId: string }) {
   const access = useProjectAccess(workspaceId);
   return <ImportedCatalog key={access.identity} workspaceId={workspaceId} />;
 }
@@ -107,7 +108,6 @@ function ImportedCatalog({ workspaceId }: { workspaceId: string }) {
   const catalogEmpty = Boolean(query.data) && !query.error && agents.length === 0;
   return (
     <section className="grid gap-3" aria-label="Imported agent catalog">
-      <h2 className="text-base font-semibold">Imported agent catalog</h2>
       {query.isFetching ? <p role="status">Reading imported catalog…</p> : null}
       {query.error ? <Callout tone="error">{describeApiError(query.error).summary}</Callout> : null}
       <details>
@@ -185,8 +185,7 @@ function ImportedCatalog({ workspaceId }: { workspaceId: string }) {
                   size="sm"
                   onClick={() =>
                     route.requestTransition((review) => {
-                      if (review.isCurrent())
-                        review.navigate(`/library/agents?view=catalog&entryId=${encodeURIComponent(item.entryId)}`);
+                      if (review.isCurrent()) review.navigate(importedAgentHref(item.entryId));
                     })
                   }
                 >

@@ -3,7 +3,7 @@ import os from "node:os";
 import path from "node:path";
 import type { ChatAttachmentRecord, ChatSessionRecord } from "@goatcitadel/contracts";
 import { Storage } from "@goatcitadel/storage";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import {
   attachChatThreadKnowledgeAttachment,
   buildThreadKnowledgeNamespace,
@@ -12,6 +12,9 @@ import {
   resolveThreadKnowledgeContext,
   type ChatThreadKnowledgeDependencies,
 } from "./chat-thread-knowledge-service.js";
+import { MIGRATED_SNAPSHOT_WARMUP_TIMEOUT_MS, warmSqliteSchemaTemplate } from "./migrated-snapshot.test-support.js";
+
+beforeAll(warmSqliteSchemaTemplate, MIGRATED_SNAPSHOT_WARMUP_TIMEOUT_MS);
 
 async function createStorage(): Promise<{ storage: Storage; rootDir: string }> {
   const rootDir = await fs.mkdtemp(path.join(os.tmpdir(), "goatcitadel-thread-knowledge-vitest-"));

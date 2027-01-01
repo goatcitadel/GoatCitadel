@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { LibraryImportedAgents } from "./LibraryImportedAgents";
+import { ImportedAgents } from "./ImportedAgents";
 import { CockpitNavigationProvider } from "../../app/CockpitNavigationProvider";
 import { __resetSessionDraftsForTests } from "../../../features/native-routes/library/session-drafts";
 
@@ -18,7 +18,7 @@ let root: Root, host: HTMLDivElement, client: QueryClient;
 beforeEach(() => {
   vi.resetAllMocks();
   __resetSessionDraftsForTests();
-  window.history.replaceState({}, "", "/library/agents?view=catalog");
+  window.history.replaceState({}, "", "/agents?view=catalog");
   host = document.createElement("div");
   document.body.append(host);
   root = createRoot(host);
@@ -34,7 +34,7 @@ async function render() {
     root.render(
       <QueryClientProvider client={client}>
         <CockpitNavigationProvider>
-          <LibraryImportedAgents workspaceId="one" />
+          <ImportedAgents workspaceId="one" />
         </CockpitNavigationProvider>
       </QueryClientProvider>,
     ),

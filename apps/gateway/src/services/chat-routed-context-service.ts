@@ -1,3 +1,4 @@
+import type { ChatTurnMemoryMode } from "@goatcitadel/contracts";
 import { createHash } from "node:crypto";
 import {
   CHAT_ROUTED_CONTEXT_BUDGET_POLICY_VERSION,
@@ -111,7 +112,7 @@ export interface ResolveChatRoutedContextSourcesInput {
   refs: unknown;
   sessionId: string;
   workspaceId: string;
-  memoryMode: "auto" | "on" | "off";
+  memoryMode: ChatTurnMemoryMode;
   /** Must be derived from the server-owned effective memory read policy. */
   allowGlobalMemory: boolean;
   ordinaryAttachmentIds?: readonly string[];
@@ -127,7 +128,7 @@ export interface BuildChatRoutedContextSnapshotInput {
     binding: ChatRoutedContextAdmissionBinding;
     providerId: string;
     model: string;
-    memoryMode: "auto" | "on" | "off";
+    memoryMode: ChatTurnMemoryMode;
     tools: NonNullable<ChatCompletionRequest["tools"]>;
   };
   /** Exact server-owned metadata for the already-frozen effective provider/model. */
@@ -355,20 +356,25 @@ export function buildChatRoutedContextSnapshot(
   const profile = input.capabilityProfile;
   const admission = input.admission;
   if (Boolean(profile) === Boolean(admission)) {
-    throw new ConflictError({ message: "Routed context requires exactly one historical profile or live admission binding." });
+    throw new ConflictError({
+      message: "Routed context requires exactly one historical profile or live admission binding.",
+    });
   }
   if (
-    profile && (profile.identity.turnId !== input.turnId ||
-    profile.identity.sessionId !== input.sessionId ||
-    profile.identity.workspaceId !== input.workspaceId)
+    profile &&
+    (profile.identity.turnId !== input.turnId ||
+      profile.identity.sessionId !== input.sessionId ||
+      profile.identity.workspaceId !== input.workspaceId)
   ) {
     throw new ConflictError({ message: "Routed context identity does not match the effective capability profile." });
   }
   if (input.resolved.sources.some((source) => source.kind === "memory_item")) {
     if (
-      admission?.memoryMode === "off" || (profile && (profile.selection.memory?.mode === "off" ||
-      profile.selection.memory?.workspaceId !== input.workspaceId ||
-      profile.selection.memory?.sessionId !== input.sessionId))
+      admission?.memoryMode === "off" ||
+      (profile &&
+        (profile.selection.memory?.mode === "off" ||
+          profile.selection.memory?.workspaceId !== input.workspaceId ||
+          profile.selection.memory?.sessionId !== input.sessionId))
     ) {
       throw new ConflictError({ message: "Routed memory context does not match the final capability profile scope." });
     }
@@ -434,10 +440,12 @@ export function buildChatRoutedContextSnapshot(
     turnId: input.turnId,
     sessionId: input.sessionId,
     workspaceId: input.workspaceId,
-    ...(admission ? { admissionBinding: admission.binding } : {
-      capabilityProfileId: profile!.profileId,
-      capabilityProfileHash: profile!.hashes.profileHash,
-    }),
+    ...(admission
+      ? { admissionBinding: admission.binding }
+      : {
+          capabilityProfileId: profile!.profileId,
+          capabilityProfileHash: profile!.hashes.profileHash,
+        }),
     sourceRequestHash: input.resolved.sourceRequestHash,
     contentHash: digestText(contextText),
     budget: {
