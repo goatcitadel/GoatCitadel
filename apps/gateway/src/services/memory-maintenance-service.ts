@@ -183,11 +183,16 @@ export class MemoryMaintenanceService {
     await this.requireReady();
     const normalizedWorkspaceId = this.normalizeWorkspaceId(workspaceId);
     await this.refreshState(normalizedWorkspaceId, { touchEligibility: false });
-    return await this.ctx.storage.memoryMaintenance.listRuns(normalizedWorkspaceId, limit);
+    return this.readRuns(normalizedWorkspaceId, limit);
+  }
+
+  // Callers evaluating a schedule have already refreshed state under the workspace lock.
+  private readRuns(workspaceId: string, limit: number): Promise<MemoryMaintenanceRunRecord[]> {
+    return this.ctx.storage.memoryMaintenance.listRuns(workspaceId, limit);
   }
 
   private async readLatestRun(workspaceId: string): Promise<MemoryMaintenanceRunRecord | undefined> {
-    return (await this.ctx.storage.memoryMaintenance.listRuns(workspaceId, 1))[0];
+    return (await this.readRuns(workspaceId, 1))[0];
   }
 
   public async getRunProvenance(runId: string): Promise<MemoryMaintenanceProvenanceRecord> {
@@ -282,10 +287,18 @@ export class MemoryMaintenanceService {
       return { status: "skipped", reasonCode: "maintenance_policy_disabled" };
     const state = await this.refreshState(input.workspaceId, { touchEligibility: true });
     const key = `governed_memory_maintenance_last_queued_v1:${encodeURIComponent(input.workspaceId)}`;
-    const previous = (await this.ctx.storage.systemSettings.get<{ queuedAt: string }>(key))?.value;
+    const previous = (await this.ctx.storage.systemSettings.get<{ queuedAt: string; jobId?: string }>(key))?.value;
+    // A session may reach its cap after enqueue. Only the worker's canonical
+    // cancellation releases that window, under the same workspace lock.
+    const priorJob = previous?.jobId ? await this.ctx.storage.backgroundLearningJobs.get(previous.jobId) : undefined;
+    const exhausted =
+      priorJob?.workspaceId === input.workspaceId &&
+      priorJob.kind === "maintenance" &&
+      priorJob.status === "cancelled" &&
+      priorJob.reasonCode === "budget_exhausted";
     const lastRun = await this.readLatestRun(input.workspaceId);
     const lastAttempt =
-      previous?.queuedAt && (!lastRun || previous.queuedAt > lastRun.createdAt)
+      !exhausted && previous?.queuedAt && (!lastRun || previous.queuedAt > lastRun.createdAt)
         ? { createdAt: previous.queuedAt }
         : lastRun;
     const due = this.evaluateDue(policy, state, lastAttempt, new Date());

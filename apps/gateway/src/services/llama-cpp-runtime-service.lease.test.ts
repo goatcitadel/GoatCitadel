@@ -6,6 +6,7 @@ import type { ChildProcess } from "node:child_process";
 import { afterEach, describe, expect, it, vi } from "vitest";
 import type { LlamaCppConfig } from "../config.js";
 import { LlamaCppRuntimeService, type LlamaCppRuntimeServiceHooks } from "./llama-cpp-runtime-service.js";
+import { QwenPreflight } from "./qwen-preflight.js";
 
 const tempDirs: string[] = [];
 
@@ -21,10 +22,12 @@ describe("LlamaCppRuntimeService leases", () => {
   async function createQwenHarness(
     ready = () => true,
     prepareQwenHost?: LlamaCppRuntimeServiceHooks["prepareQwenHost"],
+    onEvent?: (eventType: string, payload: Record<string, unknown>) => void,
   ) {
     let launched = false;
     const harness = await createHarness({
       prepareQwenHost,
+      onEvent,
       beforeOwnedStart: async () => {
         launched = true;
       },
@@ -56,6 +59,34 @@ describe("LlamaCppRuntimeService leases", () => {
     await lease.release();
     await service.stop("api");
     await expect(service.acquireLease({ purpose: "chat" })).rejects.toThrow("Start Qwen");
+    await service.close();
+  });
+
+  it("reports the failed preflight phase and uses the standard launcher once without leaking details", async () => {
+    const event = vi.fn();
+    const { service, spawnProcess } = await createQwenHarness(
+      () => true,
+      async (_command, _args, signal) =>
+        new QwenPreflight(signal).check("identity", async () => {
+          throw Object.assign(new Error("secret path"), { code: "ENOENT" });
+        }),
+      event,
+    );
+    vi.stubGlobal(
+      "fetch",
+      vi.fn(async () => new Response(null, { status: 503 })),
+    );
+    await expect(service.start("api")).resolves.toMatchObject({ healthy: true });
+    expect(event).toHaveBeenCalledWith(
+      "llamacpp_preload_unavailable",
+      expect.objectContaining({
+        reason: "preflight",
+        phase: "identity",
+        code: "ENOENT",
+      }),
+    );
+    expect(JSON.stringify(event.mock.calls)).not.toContain("secret path");
+    expect(spawnProcess).toHaveBeenCalledOnce();
     await service.close();
   });
 

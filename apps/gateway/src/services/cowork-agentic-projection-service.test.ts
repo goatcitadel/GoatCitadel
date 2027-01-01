@@ -1,10 +1,13 @@
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
 import { randomUUID } from "node:crypto";
 import { Storage } from "@goatcitadel/storage";
 import { CoworkAgenticProjectionService } from "./cowork-agentic-projection-service.js";
+import { MIGRATED_SNAPSHOT_WARMUP_TIMEOUT_MS, warmSqliteSchemaTemplate } from "./migrated-snapshot.test-support.js";
+
+beforeAll(warmSqliteSchemaTemplate, MIGRATED_SNAPSHOT_WARMUP_TIMEOUT_MS);
 
 const storages: Storage[] = [];
 const createdDirs: string[] = [];

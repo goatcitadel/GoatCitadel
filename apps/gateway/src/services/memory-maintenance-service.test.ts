@@ -7,6 +7,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { ConflictError, NotFoundError } from "@goatcitadel/contracts";
 import type {
   ChatCompletionResponse,
+  ChatTurnMemoryMode,
   DurableRunCreateRequest,
   DurableRunRecord,
   MemoryItemRecord,
@@ -323,8 +324,11 @@ function createHarness(baseUrl = "http://127.0.0.1:11434/v1") {
   const transcripts = new Map<string, TranscriptEvent[]>();
   const sessionMeta = new Map<string, { workspaceId?: string; includeInHistory?: boolean; origin?: string }>();
   const sessionBindings = new Map<string, { transport: string; writable: boolean }>();
+  const settings = new Map<string, unknown>();
+  const learningJobs = new Map<string, { workspaceId: string; kind: string; status: string; reasonCode?: string }>();
   const subagentSessionIds = new Set<string>();
   const usableMessageIds: { current?: string[] } = {};
+  const turnMemoryModes = new Map<string, ChatTurnMemoryMode>();
   const publishRealtime = vi.fn();
   const chatCompletions = vi.fn(
     async (): Promise<ChatCompletionResponse> => ({
@@ -412,7 +416,16 @@ function createHarness(baseUrl = "http://127.0.0.1:11434/v1") {
         return transaction;
       },
       memoryMaintenance,
-      chatTurnTraces: { listMessageIdsForMemory: async () => usableMessageIds.current },
+      chatTurnTraces: {
+        get: async (turnId: string) => ({ memoryMode: turnMemoryModes.get(turnId) ?? "auto" }),
+        listMessageIdsForMemory: async () => usableMessageIds.current,
+      },
+      chatSessionPrefs: { get: () => ({ memoryMode: "auto" }) },
+      systemSettings: {
+        get: (key: string) => ({ value: settings.get(key) }),
+        set: (key: string, value: unknown) => settings.set(key, value),
+      },
+      backgroundLearningJobs: { get: (jobId: string) => learningJobs.get(jobId) },
       chatSessionMeta: {
         get: (sessionId: string) => sessionMeta.get(sessionId),
       },
@@ -491,10 +504,12 @@ function createHarness(baseUrl = "http://127.0.0.1:11434/v1") {
     transcripts,
     sessionMeta,
     sessionBindings,
+    learningJobs,
     changedSessionCounts,
     eligibleSessions,
     subagentSessionIds,
     usableMessageIds,
+    turnMemoryModes,
     rootDir,
     workspaceRoot: path.join(rootDir, "workspace"),
   };
@@ -610,6 +625,69 @@ describe("MemoryMaintenanceService due evaluation", () => {
 
     await harness.service.runDueEvaluation();
     expect(await harness.memoryMaintenance.listRuns("default")).toHaveLength(1);
+  });
+
+  it("reopens a maintenance window only after a matching hard-cap cancellation", async () => {
+    const h = createHarness();
+    h.changedSessionCounts.set("default", 4);
+    for (const id of ["A", "B"]) {
+      h.sessionMeta.set(id, { workspaceId: "default", includeInHistory: true, origin: "operator" });
+      h.sessionBindings.set(id, { transport: "llm", writable: true });
+    }
+    await h.service.patchPolicy("default", {
+      expectedRevision: (await h.service.getPolicy("default")).revision,
+      enabled: true,
+      runMode: "hybrid",
+      timingStrategy: "fixed",
+      timeZone: "UTC",
+      schedule: { frequency: "daily", hour: 10, minute: 0 },
+      minChangedSessions: 2,
+      minHoursSinceLastSuccess: 1,
+    });
+    const enqueue = vi.fn(async ({ sessionId }: { sessionId: string }) => ({
+      disposition: "queued" as const,
+      jobId: sessionId,
+    }));
+    const evaluate = (sessionId: string, sourceTurnId = `turn-${sessionId}`) =>
+      h.service.evaluateGovernedPostTurn(
+        {
+          workspaceId: "default",
+          sessionId,
+          sessionIncarnationId: sessionId,
+          controllerGeneration: 1,
+          sourceTurnId,
+          parentRunId: `run-${sessionId}`,
+          effectExecutionId: `effect-${sessionId}`,
+          postCommitGenerationId: `generation-${sessionId}`,
+        },
+        enqueue,
+      );
+    expect(await evaluate("A")).toMatchObject({ status: "queued_for_review", jobId: "A" });
+    const cancelled = {
+      workspaceId: "default",
+      kind: "maintenance",
+      status: "cancelled",
+      reasonCode: "budget_exhausted",
+    };
+    for (const override of [
+      { workspaceId: "other" },
+      { kind: "review" },
+      { status: "pending" },
+      { reasonCode: "background_budget_exhausted" },
+    ]) {
+      h.learningJobs.set("A", { ...cancelled, ...override });
+      expect(await evaluate("B")).toMatchObject({ reasonCode: "maintenance_not_due" });
+    }
+    h.learningJobs.set("A", cancelled);
+    for (const mode of ["read_only", "off"] as const) {
+      const turnId = `turn-B-${mode}`;
+      h.turnMemoryModes.set(turnId, mode);
+      expect(await evaluate("B", turnId)).toMatchObject({ reasonCode: "maintenance_ineligible_source" });
+    }
+    expect(enqueue).toHaveBeenCalledTimes(1);
+    expect(await evaluate("B")).toMatchObject({ status: "queued_for_review", jobId: "B" });
+    expect(await evaluate("A")).toMatchObject({ reasonCode: "maintenance_not_due" });
+    expect(enqueue).toHaveBeenCalledTimes(2);
   });
 
   it("queues a hybrid_due Dream run without live publication inside a fenced post-turn transaction", async () => {

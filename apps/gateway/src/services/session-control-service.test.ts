@@ -91,11 +91,15 @@ describe("SessionControlService", () => {
     const mintSite = "routes/session-control-request-context.ts";
     const definitionSite = "services/session-control-service.ts";
 
-    const inventory = productionSources
-      .filter((filePath) => readFileSync(filePath, "utf8").includes(factoryIdentifier))
-      .map((filePath) => relative(sourceRoot, filePath).replaceAll("\\", "/"))
-      .sort();
-    expect(inventory).toEqual([mintSite, definitionSite]);
+    const inventory: string[] = [];
+    const unexpectedCalls: string[] = [];
+    for (const filePath of productionSources) {
+      const source = readFileSync(filePath, "utf8");
+      const name = relative(sourceRoot, filePath).replaceAll("\\", "/");
+      if (source.includes(factoryIdentifier)) inventory.push(name);
+      if (name !== mintSite && name !== definitionSite && source.includes(callToken)) unexpectedCalls.push(name);
+    }
+    expect(inventory.sort()).toEqual([mintSite, definitionSite]);
 
     // Exactly one construction call, and it lives at the single route-layer mint site.
     const mintSource = readFileSync(resolve(sourceRoot, mintSite), "utf8");
@@ -103,15 +107,8 @@ describe("SessionControlService", () => {
 
     // No production file other than the mint site (its one call) and the service
     // (its definition) references the factory constructor.
-    expect(
-      productionSources
-        .filter((filePath) => {
-          const relativePath = relative(sourceRoot, filePath).replaceAll("\\", "/");
-          return relativePath !== mintSite && relativePath !== definitionSite;
-        })
-        .some((filePath) => readFileSync(filePath, "utf8").includes(callToken)),
-    ).toBe(false);
-  });
+    expect(unexpectedCalls).toEqual([]);
+  }, 120_000);
 
   it("admits against the observed immutable meta/control evidence and returns the frozen identity", async () => {
     const materialSha256 = computeChatTurnAdmissionMaterialSha256(BASE_REQUEST);

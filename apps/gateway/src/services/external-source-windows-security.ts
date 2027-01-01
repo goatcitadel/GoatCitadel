@@ -119,6 +119,15 @@ export function createWindowsScratchSecurity(): NodeExternalSourceWindowsSecurit
   );
 }
 
+/** One publication can span several database transactions between filesystem checks. */
+export function createWindowsArtifactSecurity() {
+  const protocol = new PowerShellWindowsSecurityProtocol();
+  return {
+    security: new NodeExternalSourceWindowsSecurity(protocol),
+    retain: (signal: AbortSignal) => protocol.retainForPublication(signal),
+  };
+}
+
 interface PendingRequest {
   resolve(value: string): void;
   reject(error: ExternalSourceWindowsSecurityError): void;
@@ -137,6 +146,25 @@ class PowerShellWindowsSecurityProtocol implements ExternalSourceWindowsSecurity
   private stdoutBuffer = "";
   private stderrBytes = 0;
   private idleTimer: ReturnType<typeof setTimeout> | undefined;
+  private activePublications = 0;
+
+  // Keep only the helper process alive. Every check still sends a new request
+  // with its original signal, deadline and path.
+  public retainForPublication(signal: AbortSignal): Disposable {
+    if (signal.aborted) throw new ExternalSourceWindowsSecurityError("cancelled");
+    this.cancelIdleShutdown();
+    this.activePublications += 1;
+    let held = true;
+    const release = () => {
+      if (!held) return;
+      held = false;
+      signal.removeEventListener("abort", release);
+      this.activePublications -= 1;
+      this.scheduleIdleShutdown();
+    };
+    signal.addEventListener("abort", release, { once: true });
+    return { [Symbol.dispose]: release };
+  }
 
   public async request(
     operation: "acl" | "attributes" | "private-parent",
@@ -149,10 +177,7 @@ class PowerShellWindowsSecurityProtocol implements ExternalSourceWindowsSecurity
     }
     if (signal.aborted) throw new ExternalSourceWindowsSecurityError("cancelled");
     const child = this.ensureChild();
-    if (this.idleTimer) {
-      clearTimeout(this.idleTimer);
-      this.idleTimer = undefined;
-    }
+    this.cancelIdleShutdown();
     const requestId = String((this.nextRequestId += 1));
     const encodedPath = Buffer.from(absolutePath, "utf8").toString("base64");
     const line = `${requestId}|${operation}|${kind}|${encodedPath}\n`;
@@ -260,10 +285,18 @@ class PowerShellWindowsSecurityProtocol implements ExternalSourceWindowsSecurity
     this.scheduleIdleShutdown();
   }
 
+  private cancelIdleShutdown(): void {
+    if (this.idleTimer) {
+      clearTimeout(this.idleTimer);
+      this.idleTimer = undefined;
+    }
+  }
+
   private scheduleIdleShutdown(): void {
     if (this.pending.size > 0 || !this.child) return;
     // Only live requests own deadlines. Retire a worker still processing cancelled work once they drain.
     if (this.abandoned.size > 0) return this.stopChild();
+    if (this.activePublications > 0 || this.idleTimer) return;
     this.idleTimer = setTimeout(() => {
       this.idleTimer = undefined;
       if (this.pending.size === 0) this.stopChild();
@@ -286,10 +319,7 @@ class PowerShellWindowsSecurityProtocol implements ExternalSourceWindowsSecurity
   }
 
   private stopChild(): void {
-    if (this.idleTimer) {
-      clearTimeout(this.idleTimer);
-      this.idleTimer = undefined;
-    }
+    this.cancelIdleShutdown();
     const child = this.child;
     this.child = undefined;
     this.abandoned.clear();

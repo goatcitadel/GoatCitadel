@@ -4,7 +4,7 @@ import { fileURLToPath } from "node:url";
 import { API } from "typescript-7/async";
 import type { Node } from "typescript-7/ast";
 import { isCallExpression, isFunctionLikeDeclaration, isPropertyAccessExpression } from "typescript-7/ast/is";
-import { describe, expect, it } from "vitest";
+import { beforeAll, describe, expect, it } from "vitest";
 import { OPERATOR_SKILL_SKIP_NOTES } from "./capability-skill-actions-service.js";
 
 /**
@@ -71,16 +71,19 @@ interface SourceFile {
 
 describe("Capabilities skill switch skip guard", () => {
   const repoRoot = fileURLToPath(new URL("../../../../", import.meta.url));
-  const readInventory = (): SourceFile[] =>
-    ["apps", "packages"].flatMap((top) =>
+  // All four rules inspect the same on-disk source set. Take one complete
+  // snapshot, with its own I/O deadline, before applying the rules.
+  let inventory: SourceFile[];
+  beforeAll(() => {
+    inventory = ["apps", "packages"].flatMap((top) =>
       listProductionSources(resolve(repoRoot, top)).map((filePath) => ({
         relativePath: relative(repoRoot, filePath).replaceAll("\\", "/"),
         content: readFileSync(filePath, "utf8"),
       })),
     );
+  }, 120_000);
 
   it("finds the skip notes only in the Capabilities skill switch", () => {
-    const inventory = readInventory();
     const service = inventory.find((file) => file.relativePath === SKIP_SERVICE);
     // The walk really reached the switch, and the switch really writes every note.
     for (const token of NOTE_TOKENS) expect(service?.content, token).toContain(token);
@@ -88,7 +91,6 @@ describe("Capabilities skill switch skip guard", () => {
   });
 
   it("lets only the Capabilities skill switch ask for a skill approval and resolve it", async () => {
-    const inventory = readInventory();
     // The switch and both facades really name both calls, so each rule below is exercised.
     for (const path of [SKIP_SERVICE, ...OWNER_FACADES]) {
       const file = inventory.find((item) => item.relativePath === path);
@@ -105,7 +107,6 @@ describe("Capabilities skill switch skip guard", () => {
   });
 
   it("lets only the Capabilities skill route call the switch, and only its composition build it", () => {
-    const inventory = readInventory();
     // The walk really reached the route and the composition, and each really does its one job.
     expect(inventory.find((file) => file.relativePath === SWITCH_ROUTE)?.content).toMatch(SWITCH_CALL);
     expect(inventory.find((file) => file.relativePath === SWITCH_COMPOSITION)?.content).toMatch(SWITCH_CONSTRUCTION);
@@ -114,7 +115,6 @@ describe("Capabilities skill switch skip guard", () => {
   });
 
   it("lets a plugin's uninstall revoke its skills only through the one bound function, from the one composition", () => {
-    const inventory = readInventory();
     const contentOf = (path: string) => inventory.find((file) => file.relativePath === path)?.content;
     // The walk really reached each file, and each really does its one job.
     expect(contentOf(SKIP_SERVICE)).toMatch(/\bpublic async revokeForPluginUninstall\(/u);

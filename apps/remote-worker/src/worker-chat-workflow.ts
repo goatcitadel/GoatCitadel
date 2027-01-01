@@ -77,7 +77,8 @@ export async function runWorkerChatWorkflow(input: {
     const results: RemoteWorkerChatToolResult[] = [];
     for (let callIndex = 0; callIndex < inference.toolCalls.length; callIndex++) {
       const execution = await withRenewingWorkerLease(
-        { ...input, lease, workerSentThrough: input.owner.workerSentThrough() },
+        // Refresh before a likely heartbeat collision. A blocked tool is never replayed.
+        { ...input, lease, workerSentThrough: input.owner.workerSentThrough(), singleShot: "chat.tool" },
         async (current, signal) =>
           await exchangeWorkerChatTool(
             input.context,

@@ -1,7 +1,7 @@
 import fs from "node:fs";
 import os from "node:os";
 import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { ModelUsageAccountingService } from "@goatcitadel/gateway-core";
 import { Storage } from "@goatcitadel/storage";
 import { REMOTE_WORKER_INFERENCE_EFFECTIVE_ROUTE_SCHEMA_VERSION } from "@goatcitadel/contracts";
@@ -16,6 +16,9 @@ import type { RemoteWorkerInferenceDispatchRequest } from "./remote-worker-infer
 import { createGovernedChatCompletion, type GovernedLlmCompletionHost } from "./governed-llm-completion-service.js";
 import type { LlmProviderConfig, ModelUsageAttributionContext } from "@goatcitadel/contracts";
 import { readRemoteWorkerModelToolCalls } from "./remote-worker-model-tool-calls.js";
+import { MIGRATED_SNAPSHOT_WARMUP_TIMEOUT_MS, warmSqliteSchemaTemplate } from "./migrated-snapshot.test-support.js";
+
+beforeAll(warmSqliteSchemaTemplate, MIGRATED_SNAPSHOT_WARMUP_TIMEOUT_MS);
 
 // Keep provider fixtures explicit; real transport tests use the pinned implementation.
 vi.mock("./llm-provider-fetch.js", () => ({

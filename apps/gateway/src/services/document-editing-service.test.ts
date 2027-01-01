@@ -1,5 +1,5 @@
 import assert from "node:assert/strict";
-import { afterEach, describe, it } from "vitest";
+import { afterEach, beforeAll, describe, it } from "vitest";
 import fs from "node:fs/promises";
 import os from "node:os";
 import path from "node:path";
@@ -7,6 +7,9 @@ import { createHash } from "node:crypto";
 import { ConflictError, NotFoundError } from "@goatcitadel/contracts";
 import { createSqliteAsyncStorage, PersonalOpsStorageRepository, Storage } from "@goatcitadel/storage";
 import { DocumentEditingService } from "./document-editing-service.js";
+import { MIGRATED_SNAPSHOT_WARMUP_TIMEOUT_MS, warmSqliteSchemaTemplate } from "./migrated-snapshot.test-support.js";
+
+beforeAll(warmSqliteSchemaTemplate, MIGRATED_SNAPSHOT_WARMUP_TIMEOUT_MS);
 
 const roots: string[] = [];
 const openStorage: Storage[] = [];

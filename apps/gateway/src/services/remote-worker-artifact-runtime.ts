@@ -6,6 +6,8 @@ import {
   remoteWorkerAssignmentCanonicalSha256,
 } from "@goatcitadel/contracts";
 import { snapshotRemoteWorkerChatArtifactAdmission, type RemoteWorkerChatArtifactAdmission, type AsyncStorage } from "@goatcitadel/storage";
+import { NodeExternalSourceArtifactFilesystem } from "./external-source-artifact-store.js";
+import { createWindowsArtifactSecurity } from "./external-source-windows-security.js";
 import { artifactPublicationBinding } from "./remote-worker-artifact-submissions.js";
 import {
   RemoteWorkerArtifactSettlementService,
@@ -33,11 +35,15 @@ type AuthorityInput = Pick<
 /** CAS publication and the exact server-owned verifier for a Chat text result. */
 export class RemoteWorkerArtifactRuntime {
   private readonly store: RemoteWorkerArtifactStore;
+  private readonly windows = process.platform === "win32" ? createWindowsArtifactSecurity() : undefined;
   public constructor(
     private readonly storage: ArtifactStorage,
     root: string,
   ) {
-    this.store = new RemoteWorkerArtifactStore(root);
+    const filesystem = this.windows
+      ? new NodeExternalSourceArtifactFilesystem({ windowsSecurity: this.windows.security })
+      : undefined;
+    this.store = new RemoteWorkerArtifactStore(root, { filesystem });
   }
 
   public async openUpload(input: OpenUploadInput) {
@@ -116,6 +122,8 @@ export class RemoteWorkerArtifactRuntime {
       parentDispatchAuthority: execution.authority.lease.parentDispatchAuthority,
       durableRunPayloadSha256: execution.workload.durableRunPayloadSha256,
     } };
+    // Publication and both verifier reads share one bounded owner call.
+    using _helper = this.windows?.retain(input.signal);
     await this.owner(publication).commitArtifact(input);
     // Verification is a bounded read/compare, with no uploaded code execution.
     // Keep the canonical verification transitions atomic so a restart cannot

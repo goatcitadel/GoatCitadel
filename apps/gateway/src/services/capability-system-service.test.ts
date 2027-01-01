@@ -5,7 +5,7 @@ import { createHash } from "node:crypto";
 import { execFileSync, spawn } from "node:child_process";
 import { EventEmitter } from "node:events";
 import { PassThrough } from "node:stream";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import type {
   ApprovalCreateInput,
   ApprovalRequest,
@@ -42,6 +42,9 @@ import { CapabilityScopeResolver } from "./capability-scope-resolver.js";
 import { resolveChatRuntimeSkillSelection, type AgentSkillChoice } from "./chat-skill-selection-runtime.js";
 import { WorkspaceTurnSkills } from "./workspace-turn-skills.js";
 import type { CapabilityRuntimeConfig } from "../config.js";
+import { MIGRATED_SNAPSHOT_WARMUP_TIMEOUT_MS, warmSqliteSchemaTemplate } from "./migrated-snapshot.test-support.js";
+
+beforeAll(warmSqliteSchemaTemplate, MIGRATED_SNAPSHOT_WARMUP_TIMEOUT_MS);
 
 const tempRoots: string[] = [];
 const storageCleanups: Array<() => void | Promise<void>> = [];

@@ -14,6 +14,7 @@ import type { WorkerWireResponse } from "./worker-wire-client.js";
 import { WorkerSettlementGuard, type WorkerSettlementReceipt } from "./worker-settlement-guard.js";
 import { canonicalJsonString } from "@goatcitadel/contracts";
 import { WorkerProtectedRouteError } from "./worker-protected-route-client.js";
+import { parentAuthority } from "./worker-parent-heartbeat.js";
 
 const ACTIVE_KEY = "connected-run";
 const CLAIM_KEY = "assignment-claim-pending";
@@ -53,6 +54,12 @@ export class WorkerAssignmentLeaseOwner {
   private readonly routes: LeaseRoutes;
   private renewalDeadline = 0;
   private sentThrough = 0;
+  private dispatch?: {
+    assignmentId: string;
+    generation: number;
+    revision: number;
+    parent: ReturnType<typeof parentAuthority>;
+  };
 
   public constructor(
     private readonly context: RouteContext,
@@ -112,6 +119,7 @@ export class WorkerAssignmentLeaseOwner {
         "parent_recovery_ready",
       ]);
       this.sentThrough = leaseWatermark(synced);
+      this.rememberDispatch(lease, synced);
       observed.reconnectSync = synced.body.disposition;
       if (
         synced.body.disposition === "parent_recovery_pending" ||
@@ -224,6 +232,30 @@ export class WorkerAssignmentLeaseOwner {
     return this.sentThrough;
   }
 
+  /** Keep only the parent evidence from the exact authenticated lease receipt.
+   * A restart must recover it through sync or renewal before using it again. */
+  private rememberDispatch(lease: LeaseBinding, response: WorkerWireResponse): void {
+    this.dispatch = {
+      assignmentId: lease.assignmentId,
+      generation: lease.assignmentGeneration,
+      revision: lease.leaseRevision,
+      parent: parentAuthority(response.body.lease),
+    };
+  }
+
+  public parentFor(lease: LeaseBinding) {
+    const held = this.dispatch;
+    if (
+      !held ||
+      lease.registryWorkspaceId !== this.registryWorkspaceId ||
+      lease.assignmentId !== held.assignmentId ||
+      lease.assignmentGeneration !== held.generation ||
+      lease.leaseRevision !== held.revision
+    )
+      return undefined;
+    return held.parent;
+  }
+
   /** Publish terminal receipt first, then clear active work, then forget its
    * secret. The terminal intent remains until all three durable steps finish. */
   public async complete(receipt: WorkerSettlementReceipt): Promise<void> {
@@ -265,6 +297,7 @@ export class WorkerAssignmentLeaseOwner {
     await this.state.write(ACTIVE_KEY, JSON.stringify({ assignmentId: lease.assignmentId }));
     await this.state.delete(CLAIM_KEY);
     this.sentThrough = watermark;
+    this.rememberDispatch(lease, response);
     observed.claim = response.body.disposition;
     return lease;
   }
@@ -296,6 +329,7 @@ export class WorkerAssignmentLeaseOwner {
     await this.vault.advanceLease(rotated.assignmentId, rotated.leaseRevision, rotated.leaseToken);
     await this.state.delete(RENEWAL_KEY);
     this.sentThrough = watermark;
+    this.rememberDispatch(rotated, response);
     const receipt = record(response.body.lease);
     const period =
       typeof receipt.expiresAt === "string" && typeof receipt.heartbeatAt === "string"

@@ -21,6 +21,7 @@ const ISOLATED_ENV = [
   "GOATCITADEL_VERIFY_STORAGE_SHARD_CONCURRENCY",
   "GOATCITADEL_VERIFY_FAST_TRACKS",
   "GOATCITADEL_VERIFY_SERIAL",
+  "GOATCITADEL_TEST_MAX_WORKERS",
   "GOATCITADEL_VERIFY_FAIL_FAST",
 ];
 
@@ -66,8 +67,8 @@ async function createContext() {
 /** Records each command's start/end so the test can check ordering and overlap. */
 function createRecordingRunner(context, { failLog } = {}) {
   const events = [];
-  const runCommand = async (_command, _args, options) => {
-    events.push({ id: options.logName, type: "start", at: events.length });
+  const runCommand = async (_command, args, options) => {
+    events.push({ id: options.logName, type: "start", at: events.length, args });
     await new Promise((resolve) => setTimeout(resolve, 40));
     events.push({ id: options.logName, type: "end", at: events.length });
     const stdoutPath = path.join(context.artifactRoot, "diagnostics", `${options.logName}.stdout.log`);
@@ -136,6 +137,37 @@ describe("fast lane scheduling", () => {
     for (let index = 0; index < events.length; index += 2) {
       assert.equal(events[index].type, "start");
       assert.equal(events[index + 1].id, events[index].id, "each command must finish before the next starts");
+    }
+  });
+
+  it("can lower the Vitest worker cap without changing the coverage plan or raising any suite limit", async () => {
+    const selection = new Set([
+      "fast.test.gateway.shard2",
+      "fast.test.policy-engine",
+      "fast.test.mission-control-next",
+    ]);
+    const run = async () => {
+      const context = await createContext();
+      const { events, runCommand } = createRecordingRunner(context);
+      await runFastLane(context, { selection, runCommand, serial: true });
+      const calls = events.filter((event) => event.type === "start");
+      assert.equal(calls.length, selection.size);
+      assert.deepEqual(new Set(calls.map((event) => event.id)), selection);
+      return calls.map((event) => event.args);
+    };
+    try {
+      const defaults = await run();
+      process.env.GOATCITADEL_TEST_MAX_WORKERS = "1";
+      assert.deepEqual(
+        await run(),
+        defaults.map((args) => args.map((arg) => arg.replace(/^--maxWorkers=\d+$/u, "--maxWorkers=1"))),
+      );
+      for (const value of ["12", "0", "1.5", "invalid"]) {
+        process.env.GOATCITADEL_TEST_MAX_WORKERS = value;
+        assert.deepEqual(await run(), defaults);
+      }
+    } finally {
+      delete process.env.GOATCITADEL_TEST_MAX_WORKERS;
     }
   });
 

@@ -5,7 +5,7 @@ import os from "node:os";
 import path from "node:path";
 import { type GovernedRemediationScope } from "@goatcitadel/contracts";
 import { GovernedRemediationRepository, createDatabase, type DatabaseClient } from "@goatcitadel/storage";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { renderConfigMirrorBytes } from "../config-sync-lib.js";
 import { ConfigGenerationService, type CompleteUnifiedConfigPayload } from "./config-generation-service.js";
 import {
@@ -39,6 +39,9 @@ import {
   GovernedRemediationRegistryError,
   type GovernedRemediationOwnerContext,
 } from "./governed-remediation-registry.js";
+import { MIGRATED_SNAPSHOT_WARMUP_TIMEOUT_MS, warmSqliteSchemaTemplate } from "./migrated-snapshot.test-support.js";
+
+beforeAll(warmSqliteSchemaTemplate, MIGRATED_SNAPSHOT_WARMUP_TIMEOUT_MS);
 
 const cleanupRoots: string[] = [];
 const openedDatabases: DatabaseClient[] = [];

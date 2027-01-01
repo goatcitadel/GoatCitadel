@@ -15,6 +15,7 @@ import {
   type BackgroundReviewSkillSuggestion,
 } from "./background-review-service.js";
 import { isDurableWorkflowTimeout } from "./durable-control-error.js";
+import { learningBudgetExhausted } from "./background-learning-readiness.js";
 import type { ImprovableSkill } from "./learned-skill-improvement.js";
 import { fitLearningTurn } from "./learning-turn-text.js";
 
@@ -113,6 +114,10 @@ export class BackgroundLearningQueueService {
     return this.localStarts > 0 || this.now() < this.reservedUntil;
   }
 
+  public hasForegroundWork(): boolean {
+    return this.localChatReserved() || this.deps.hasForegroundExecution();
+  }
+
   public async isCommitmentReadyToClaim(turnId: unknown, activeExecution: boolean): Promise<boolean> {
     if (this.localStarts > 0) return false;
     // The submitting stream can still hold its write lease while it waits for
@@ -189,6 +194,8 @@ export class BackgroundLearningQueueService {
     // An invalid source must be allowed to settle as cancelled, without a model.
     if (readiness.source.state === "blocked") return readiness.source.reasonCode !== "autonomy_disabled";
     if (waiting) return false;
+    // Only a leased worker can settle a job whose budget changed after enqueue.
+    if (!hasPendingSettledOutput(job) && learningBudgetExhausted(readiness)) return !(await this.foregroundBusy());
     if (
       !(job.kind === "maintenance"
         ? readiness.canEvaluateMaintenance
@@ -229,24 +236,22 @@ export class BackgroundLearningQueueService {
       if (job.status === "cancelled") return outcome(job, "complete", job.reasonCode);
     }
     const readiness = await this.deps.readiness(job);
-    if (readiness.source.state === "blocked") {
-      if (readiness.source.reasonCode === "autonomy_disabled") return outcome(job, "deferred", "autonomy_disabled");
-      job = await this.deps.storage.backgroundLearningJobs.defer(
-        job.jobId,
-        claim,
-        job.revision,
-        "source_ineligible",
-        true,
-      );
-      return outcome(job, "complete", "source_ineligible");
+    const blocked = readiness.source.state === "blocked";
+    if (blocked && readiness.source.reasonCode === "autonomy_disabled")
+      return outcome(job, "deferred", "autonomy_disabled");
+    const pendingOutput = hasPendingSettledOutput(job);
+    if (blocked || (!pendingOutput && learningBudgetExhausted(readiness))) {
+      const reason = blocked ? "source_ineligible" : "budget_exhausted";
+      job = await this.deps.storage.backgroundLearningJobs.defer(job.jobId, claim, job.revision, reason, true);
+      return outcome(job, "complete", reason);
     }
-    if (
-      !hasPendingSettledOutput(job) &&
-      !(job.kind === "maintenance"
-        ? readiness.canEvaluateMaintenance
-        : readiness.canExtractMemory || readiness.canDraftSkill)
-    )
-      return outcome(job, "deferred", "learning_not_ready");
+    if (!pendingOutput) {
+      const runnable =
+        job.kind === "maintenance"
+          ? readiness.canEvaluateMaintenance
+          : readiness.canExtractMemory || readiness.canDraftSkill;
+      if (!runnable) return outcome(job, "deferred", "learning_not_ready");
+    }
     const packets: SourcePacket[] = [];
     let chars = 0;
     for (const source of job.sources.slice(job.cursor)) {
@@ -583,8 +588,7 @@ export class BackgroundLearningQueueService {
     if (await this.canRunAlongsideForeground()) return this.localChatReserved();
     const state = await this.deps.storage.backgroundLearningJobs.readForegroundActivity();
     return (
-      this.localChatReserved() ||
-      this.deps.hasForegroundExecution() ||
+      this.hasForegroundWork() ||
       state.active ||
       Boolean(state.lastActivityAt && this.now() - Date.parse(state.lastActivityAt) < 15_000)
     );

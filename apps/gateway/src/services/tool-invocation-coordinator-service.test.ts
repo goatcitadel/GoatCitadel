@@ -35,6 +35,7 @@ import {
 import { toToolInvokeRequest } from "./gateway/external-runtime-approval-adapter.js";
 import { createMeshChatCatalogFixture } from "./gateway/mesh-chat-catalog-test-fixtures.js";
 import { resolveMeshChatToolSchemas } from "./gateway/mesh-chat-catalog.js";
+import { MIGRATED_SNAPSHOT_WARMUP_TIMEOUT_MS, warmSqliteSchemaTemplate } from "./migrated-snapshot.test-support.js";
 
 const integrationTempRoots: string[] = [];
 const UNKNOWN_PLUGIN_EFFECT = {
@@ -322,6 +323,8 @@ describe("mesh tools in the canonical invocation coordinator", () => {
 });
 
 describe("ToolInvocationCoordinatorService", () => {
+  beforeAll(warmSqliteSchemaTemplate, MIGRATED_SNAPSHOT_WARMUP_TIMEOUT_MS);
+
   it("binds every tool call to the built-in runtime owner", async () => {
     // A host that still carries a retired override registry must change neither the owner nor the executor.
     const retiredHandler = vi.fn(

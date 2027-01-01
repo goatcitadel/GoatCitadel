@@ -1,10 +1,13 @@
 import os from "node:os";
 import path from "node:path";
 import fs from "node:fs/promises";
-import { afterEach, describe, expect, it } from "vitest";
+import { afterEach, beforeAll, describe, expect, it } from "vitest";
 import { createSqliteAsyncStorage, Storage } from "@goatcitadel/storage";
 import type { OperatorProfileFact } from "@goatcitadel/contracts";
 import { OperatorProfileService } from "./operator-profile-service.js";
+import { MIGRATED_SNAPSHOT_WARMUP_TIMEOUT_MS, warmSqliteSchemaTemplate } from "./migrated-snapshot.test-support.js";
+
+beforeAll(warmSqliteSchemaTemplate, MIGRATED_SNAPSHOT_WARMUP_TIMEOUT_MS);
 
 const tempRoots: string[] = [];
 

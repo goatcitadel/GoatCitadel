@@ -2,7 +2,7 @@ import { canonicalJsonString, normalizeRemoteWorkerNativeContinuation, REMOTE_WO
   normalizeRemoteWorkerCapabilityBinding, type RemoteWorkerCapabilityBinding,
   type RemoteWorkerNativeContinuation } from "@goatcitadel/contracts";
 import { sha256Utf8, type RouteContext, type LeaseBinding } from "./connected-worker-routes.js";
-import { readWorkload } from "./connected-worker-routes.js";
+import { readLeasedWorkerWorkload } from "./worker-workload-lease.js";
 import { normalizeRemoteWorkerNativeChatContext, normalizeRemoteWorkerNativeChatHistory, remoteWorkerNativeChatContextSha256 } from "@goatcitadel/contracts";
 import type { WorkerAssignmentLeaseOwner } from "./worker-assignment-lease-owner.js";
 
@@ -62,12 +62,20 @@ export async function routeWorkerNativeContinuation(input: {
       result.lease.leaseRevision < input.lease.leaseRevision || typeof result.lease.leaseToken !== "string" || !result.lease.leaseToken)
     throw new Error("Native continuation returned a different assignment lease.");
   const stop = input.signal ? AbortSignal.any([input.signal, AbortSignal.timeout(5000)]) : AbortSignal.timeout(5000);
-  const refreshed = await readWorkload(input.context, result.lease,
-    `native-chat:${sha256Utf8(canonicalJsonString({ continuation, leaseRevision: result.lease.leaseRevision }))}`, stop);
+  const refreshed = await readLeasedWorkerWorkload({
+    context: input.context,
+    lease: result.lease,
+    owner: input.owner,
+    observed: input.observed,
+    signal: stop,
+    key: (held) =>
+      `native-chat:${sha256Utf8(canonicalJsonString({ continuation, leaseRevision: held.leaseRevision }))}`,
+  });
   stop.throwIfAborted();
-  const workload = refreshed.body.workload as Record<string, unknown>, next = verifyNativeWorkload(workload, result.lease);
+  const workload = refreshed.workload.body.workload as Record<string, unknown>;
+  const next = verifyNativeWorkload(workload, refreshed.lease);
   if (canonicalJsonString(next.continuation) !== canonicalJsonString(continuation)) throw new Error("Native continuation changed before Chat resume.");
   if (!next.native) { input.observed.awaiting = "native_parent_continuation"; return { kind: "waiting" }; }
   input.observed.awaiting = undefined;
-  return { kind: "chat", lease: result.lease, workload };
+  return { kind: "chat", lease: refreshed.lease, workload };
 }

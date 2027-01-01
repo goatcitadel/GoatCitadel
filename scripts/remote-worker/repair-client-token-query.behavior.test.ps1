@@ -2,6 +2,7 @@
 param([ValidateSet('preflight','apply','rollback','running')][string]$Case='preflight')
 $ErrorActionPreference='Stop'
 Set-StrictMode -Version Latest
+. (Join-Path $PSScriptRoot 'broker-maintenance.fixture.ps1')
 # Execute the production orchestration against real NTFS fixture images and
 # real retained directory handles. Only host/elevation, fixed roots, old hash
 # pins and SCM queries/privilege enabling are substituted in this test copy.
@@ -12,13 +13,19 @@ try {
   $bin=Join-Path $root 'ProgramData\GoatCitadel\RemoteWorkerProvisioner\bin'
   $state=Join-Path ([IO.Path]::GetDirectoryName($bin)) 'state-v1'
   foreach ($dir in @($bin,$state,(Join-Path $package 'app\provisioner'),(Join-Path $root 'worker-evidence'))) { $null=New-Item -ItemType Directory -Path $dir -Force }
-  foreach ($leaf in @('journal','keysets','controls','quarantine')) { $null=New-Item -ItemType Directory -Path (Join-Path $state $leaf) }
+  Protect-BrokerFixtureAcl $state
+  foreach ($leaf in @('journal','keysets','controls','quarantine')) {
+    $child=Join-Path $state $leaf
+    $null=New-Item -ItemType Directory -Path $child
+    Protect-BrokerFixtureAcl $child
+  }
   $sentinel=Join-Path $state 'journal\retain.txt'
   [IO.File]::WriteAllText($sentinel,'protected fixture must survive')
   $names=@('GoatCitadelRemoteWorkerProvisioner.exe','GoatCitadelRemoteWorkerProvisionerAvailability.exe','GoatCitadelRemoteWorkerProvisionerClient.exe')
   $files=@(); $original=@{}
   foreach ($name in $names) {
     [IO.File]::WriteAllText((Join-Path $bin $name),('original '+$name))
+    Protect-BrokerFixtureAcl (Join-Path $bin $name)
     $original[$name]=(Get-FileHash -LiteralPath (Join-Path $bin $name)).Hash.ToLowerInvariant()
     $next=Join-Path $package ('app\provisioner\'+$name)
     [IO.File]::WriteAllText($next,($('replacement ')+$name))

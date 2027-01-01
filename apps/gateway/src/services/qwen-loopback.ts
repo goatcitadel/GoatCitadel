@@ -17,17 +17,21 @@ const writes = new Set([
 ]);
 const host = "127.0.0.1";
 
-export async function reserveBackendPort() {
+export async function reserveBackendPort(signal?: AbortSignal) {
   const socket = createSocket();
+  signal?.throwIfAborted();
   socket.listen(0, host);
-  await once(socket, "listening");
-  const addr = socket.address();
-  await new Promise<void>((resolve) => socket.close(() => resolve()));
-  if (!addr || typeof addr === "string") throw new Error("No local Qwen port");
-  return addr.port;
+  try {
+    await once(socket, "listening", { signal });
+    const addr = socket.address();
+    if (!addr || typeof addr === "string") throw new Error("No local Qwen port");
+    return addr.port;
+  } finally {
+    await new Promise<void>((resolve) => socket.close(() => resolve()));
+  }
 }
 
-export async function qwenBridge(port: number, backend: number, key: string) {
+export async function qwenBridge(port: number, backend: number, key: string, signal?: AbortSignal) {
   let ready = false;
   const server = createServer((req, res) => {
     const route = req.url ?? "";
@@ -70,8 +74,14 @@ export async function qwenBridge(port: number, backend: number, key: string) {
     res.on("close", () => upstream.destroy());
     req.pipe(upstream);
   });
+  signal?.throwIfAborted();
   server.listen(port, host);
-  await once(server, "listening");
+  try {
+    await once(server, "listening", { signal });
+  } catch (error) {
+    server.close();
+    throw error;
+  }
   return {
     open() {
       ready = true;

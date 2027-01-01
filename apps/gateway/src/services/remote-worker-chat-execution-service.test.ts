@@ -1,7 +1,7 @@
 import { mkdtempSync, rmSync } from "node:fs";
 import { join } from "node:path";
 import { tmpdir } from "node:os";
-import { afterEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
 import { Storage, createSqliteAsyncStorage } from "@goatcitadel/storage";
 import { prepareChatOfferFixture } from "../../../../packages/storage/src/remote-worker-chat-offer-fixture.js";
 import { seedRemoteWorkerInferenceAuthority } from "../../../../packages/storage/src/remote-worker-inference-fixture.js";
@@ -10,6 +10,9 @@ import { DurableRunService } from "./durable-run-service.js";
 import type { ServiceContext } from "./service-context.js";
 import type { PreparedAgentChatTurn } from "./chat-turn-prep-service.js";
 import { RemoteWorkerChatExecutionService } from "./remote-worker-chat-execution-service.js";
+import { MIGRATED_SNAPSHOT_WARMUP_TIMEOUT_MS, warmSqliteSchemaTemplate } from "./migrated-snapshot.test-support.js";
+
+beforeAll(warmSqliteSchemaTemplate, MIGRATED_SNAPSHOT_WARMUP_TIMEOUT_MS);
 
 const cleanups: Array<() => void> = [];
 afterEach(() => {
