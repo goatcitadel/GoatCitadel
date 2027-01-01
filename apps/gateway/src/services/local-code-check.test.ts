@@ -293,6 +293,17 @@ describe("local code check in the Chat runner", () => {
     });
     expect(invokeTool).not.toHaveBeenCalled();
   });
+  it("keeps the original answer if the endpoint stops being local after the initial request", async () => {
+    const { runner, requests } = harness({
+      get local(): boolean {
+        return requests.length === 0;
+      },
+    });
+    const result = await runner.run(turn());
+    expect(requests).toHaveLength(1);
+    expect(result.assistantContent).toBe(wrong);
+    expect(result.turnTrace.completion?.codeVerification?.correction).toBe("unavailable");
+  });
   it("leaves remote Chat and turns with insufficient context alone", async () => {
     for (const options of [{ local: false }, { window: 128 }]) {
       const { runner, requests } = harness(options);

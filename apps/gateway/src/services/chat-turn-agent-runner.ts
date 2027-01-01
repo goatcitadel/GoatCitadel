@@ -2203,11 +2203,12 @@ export class ChatTurnAgentRunner {
       : wrapperAbortController.signal;
     const stream = await this.runStreamInternal({ ...input, signal: innerSignal });
     const heartbeatMs = normalizeToolActivityHeartbeatMs(this.deps.toolActivityHeartbeatMs);
+    const listTurnToolRuns = () => this.deps.storage.chatToolRuns.listByTurn(input.turnId);
     const preexistingStartedToolRunIds = new Set(
-      (await this.deps.storage.chatToolRuns.listByTurn(input.turnId))
-        .filter((toolRun) => toolRun.status === "started")
-        .map((toolRun) => toolRun.toolRunId),
+      (await listTurnToolRuns()).filter((toolRun) => toolRun.status === "started").map((toolRun) => toolRun.toolRunId),
     );
+    const isActiveOwnedToolRun = (toolRun: ChatToolRunRecord) =>
+      toolRun.status === "started" && !preexistingStartedToolRunIds.has(toolRun.toolRunId);
     const announcedToolRunIds = new Set<string>();
     const activitySequences = new Map<string, number>();
     let pendingStep: ChatStreamPendingStep<ChatStreamChunkDraft> | undefined;
@@ -2219,9 +2220,7 @@ export class ChatTurnAgentRunner {
         const outcome = await pendingStep.wait(probeImmediately ? 0 : heartbeatMs, input.signal);
         if (outcome.kind === "tick") {
           probeImmediately = false;
-          const activeToolRuns = (await this.deps.storage.chatToolRuns.listByTurn(input.turnId)).filter(
-            (toolRun) => toolRun.status === "started" && !preexistingStartedToolRunIds.has(toolRun.toolRunId),
-          );
+          const activeToolRuns = (await listTurnToolRuns()).filter(isActiveOwnedToolRun);
           const activityAtMs = Date.now();
           for (const toolRun of activeToolRuns) {
             if (!announcedToolRunIds.has(toolRun.toolRunId)) {
@@ -2272,9 +2271,7 @@ export class ChatTurnAgentRunner {
       // the inner return here would also strand the wrapper and its consumer.
       // When there is no pending step, await cleanup so canonical accounting
       // faults from provider-stream return cannot be silently discarded.
-      const hasActiveOwnedToolRun = (await this.deps.storage.chatToolRuns.listByTurn(input.turnId)).some(
-        (toolRun) => toolRun.status === "started" && !preexistingStartedToolRunIds.has(toolRun.toolRunId),
-      );
+      const hasActiveOwnedToolRun = (await listTurnToolRuns()).some(isActiveOwnedToolRun);
       wrapperAbortController.abort(createAbortError("Chat stream consumer closed"));
       const cleanup = stream.return(undefined);
       if (!pendingStep) {
@@ -2496,7 +2493,7 @@ export class ChatTurnAgentRunner {
       executionProfile,
       readContextWindowTokens: () => this.readModelContextWindow(input.providerId, input.model),
       readLocalPrefillTokens: () =>
-        this.deps.isLoopbackLlamaChat?.() ? estimateLocalChatInput({ messages: input.historyMessages }) : undefined,
+        this.isLoopbackLlamaChat() ? estimateLocalChatInput({ messages: input.historyMessages }) : undefined,
       singleWindow:
         Boolean(input.serverOnlyPosture) ||
         Boolean(input.parentDelegationStepId) ||
@@ -5320,7 +5317,7 @@ export class ChatTurnAgentRunner {
             !toolRuns.length &&
             !readOnlyExplorerScopeRoot &&
             !foundNoChat &&
-            this.deps.isLoopbackLlamaChat?.()
+            this.isLoopbackLlamaChat()
               ? localCodeContract(completionRequest, input.content)
               : undefined;
           const holdProse = !!codeContract || foundNoChat || !!listingFindings();
@@ -5843,7 +5840,7 @@ export class ChatTurnAgentRunner {
                 const messages = [...orderLocalChatMessages(completionRequest.messages, target.model), ...extra];
                 if (
                   !window ||
-                  !this.deps.isLoopbackLlamaChat?.() ||
+                  !this.isLoopbackLlamaChat() ||
                   Math.max(
                     mostInputTokensRead + estimateLocalChatInput({ messages: extra }),
                     estimateLocalChatInput({ messages }),
@@ -10960,6 +10957,11 @@ export class ChatTurnAgentRunner {
       result,
       fallbackPath,
     };
+  }
+
+  // Recheck the live endpoint before a private correction, even if the initial call was local.
+  private isLoopbackLlamaChat(): boolean {
+    return this.deps.isLoopbackLlamaChat?.() === true;
   }
 
   private readModelContextWindow(providerId?: string, model?: string): number | undefined {
