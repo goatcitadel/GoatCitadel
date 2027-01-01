@@ -15,9 +15,21 @@ export const LESSON_COMPARISON_PROMPT = [
 export function lessonConstraints(insight: string): string {
   const text = insight.toLowerCase();
   const numbers = text.match(/[+-]?\d+(?:[.:/]\d+)*%?/g) ?? [];
-  const negated = /\b(?:no|not|never|cannot|without|forbidden|prohibited|disallowed|denied)\b|n['’]t\b/.test(text);
+  // Keep the action and object with each prohibition. When scope is unclear,
+  // require the whole negative clause to match, even if the model votes to merge.
+  const negatedClauses = text
+    .split(/[;.!?\r\n]+/)
+    .filter((clause) =>
+      /\b(?:no|not|never|cannot|without|forbidden|prohibited|disallowed|denied)\b|n['’]t\b/.test(clause),
+    )
+    .map((clause) =>
+      clause
+        .trim()
+        .replace(/\s+/g, " ")
+        .replace(/\b(?:do not|don['’]t|never)\b/g, "not"),
+    );
   const qualifiers = text.match(/\b(?:before|after|until|unless|except|optional|may|only)\b/g) ?? [];
-  return JSON.stringify([numbers, negated, qualifiers]);
+  return JSON.stringify([numbers, negatedClauses, qualifiers]);
 }
 
 // Only drafts from this one bounded source window may go to the local reviewer.

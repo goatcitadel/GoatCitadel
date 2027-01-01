@@ -244,6 +244,33 @@ describe("local lesson deduplication", () => {
     expect(createChatCompletion).toHaveBeenCalledTimes(1);
   });
 
+  it("preserves which action is negated despite a model vote and accepts a matching paraphrase", async () => {
+    const drafts = [
+      { type: "workflow", insight: "Do not sign invoices; archive completed records." },
+      { type: "decision", insight: "Authorize bills; never file completed documents." },
+      { type: "decision", insight: "Never sign invoices; file completed documents." },
+    ];
+    const createChatCompletion = vi
+      .fn<MemoryConsolidationDeps["createChatCompletion"]>()
+      .mockResolvedValueOnce(completion(JSON.stringify(drafts)))
+      .mockResolvedValueOnce(completion('{"duplicates":[[0,1],[0,2]]}'));
+    const { service, proposed } = createHarness({ createChatCompletion, resolveModelDefaults: localDefaults });
+    expect(await service.runConsolidation()).toMatchObject({ proposed: 2, deduplicated: 1 });
+    expect(proposed.map((item) => item.insight)).toEqual([drafts[0]!.insight, drafts[1]!.insight]);
+  });
+
+  it("keeps a reversed prohibition even when history uses exactly the same words", async () => {
+    const insight = "Sign invoices; do not archive completed records.";
+    const createChatCompletion = vi.fn(async () => completion(JSON.stringify([{ insight }])));
+    const { service } = createHarness({
+      createChatCompletion,
+      resolveModelDefaults: localDefaults,
+      listExistingInsightsForDedup: async () => ["Do not sign invoices; archive completed records."],
+    });
+    expect(await service.runConsolidation()).toMatchObject({ proposed: 1, deduplicated: 0 });
+    expect(createChatCompletion).toHaveBeenCalledTimes(1);
+  });
+
   it("requires a direct match to a retained lesson and rejects conflicting model votes", async () => {
     const drafts = [
       ...WAREHOUSE_DRAFTS,
