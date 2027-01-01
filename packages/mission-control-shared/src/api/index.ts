@@ -21,6 +21,7 @@ export * from "./session-control.js";
 export * from "./session-control-operator.js";
 export * from "./ops-quality.js";
 export * from "./local-ai.js";
+export * from "./agent-activity.js";
 export * from "./agent-tests.js";
 export * from "./model-comparisons.js";
 export * from "./personal-ops.js";

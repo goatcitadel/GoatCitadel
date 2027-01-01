@@ -92,7 +92,7 @@ async function readOutcome(storage: AgentTestTurnStorage, turn: ChatTurnTraceRec
   };
 }
 
-function toToolCall(run: ChatToolRunRecord): AgentTestToolCall {
+export function toToolCall(run: ChatToolRunRecord): AgentTestToolCall {
   const { toolName, status, error } = run;
   if (status === "executed") return { toolName, status: "called" };
   if (status === "blocked" || status === "approval_required")

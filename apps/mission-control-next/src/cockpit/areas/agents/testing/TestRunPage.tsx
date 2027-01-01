@@ -28,6 +28,7 @@ import { TestOpinion } from "./TestOpinion";
 import { setupFromRun, toRunInput, useTestSetup } from "./test-setup";
 import { describeTotal, isActive, levelLabel } from "./test-words";
 import { testKeys, testRunQuery } from "./testing-queries";
+import { ActionError } from "./ActionError";
 import { useTestAction } from "./use-test-action";
 
 export function TestRunPage({ runId, workspaceId }: { runId: string; workspaceId: string }) {
@@ -164,7 +165,7 @@ function OpenRun({ run, workspaceId, stale }: { run: AgentTestRun; workspaceId: 
           {describeApiError(stale).summary} What you see here may be out of date.
         </Callout>
       ) : null}
-      {action.error ? <Callout tone="error">{action.error}</Callout> : null}
+      <ActionError error={action.error} />
       <details open={run.assignment.length < 400} className="text-sm">
         <DisclosureSummary className="w-fit cursor-pointer py-3 font-medium text-fg sm:py-1">
           Assignment

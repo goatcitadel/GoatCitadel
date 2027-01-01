@@ -5,9 +5,11 @@ import { DatabaseSync } from "node:sqlite";
 import {
   BUILTIN_AGENT_PROFILES,
   type AgentAccessInput,
+  type AgentActivityPage,
   type AgentModel,
   type AgentProfileRecord,
   type AgentRevisionPage,
+  type AgentRunDetail,
   type AgentRuntimePreview,
   type ChatThreadResponse,
 } from "@goatcitadel/contracts";
@@ -307,8 +309,85 @@ describe("a chat that uses an agent", { timeout: 60_000 }, () => {
     ]);
   });
 
+  it("lists what an agent worked on from the saved records, and keeps a person's rating", async () => {
+    const agent = await createAgent("busy", "Look first.");
+    const chat = await createChat();
+    const sessionId = chat.split("/").at(-1);
+    await choose(chat, agent.agentId);
+    useTool = true;
+    await send(chat, "Use memory.search for the release note.");
+    const waiting = await turnIn(chat, "waiting_for_approval");
+    const list = async (query = "") =>
+      await request<AgentActivityPage>("GET", `/api/v1/agent-activity?agentId=${agent.agentId}${query}`, 200);
+    const [asking] = (await list()).items;
+    expect(asking).toMatchObject({ status: "needs_you", origin: "chat", sessionId, agentName: "Agent busy" });
+    const url = `/api/v1/agent-activity/${asking!.executionId.replace(":", "/")}`;
+    const paused = await request<AgentRunDetail>("GET", url, 200);
+    const { approvalId } = waiting.toolRuns.find((call) => call.toolName === TOOL)!;
+    expect(paused.tools).toEqual([{ toolName: TOOL, status: "waiting", approval: "pending", approvalId }]);
+    expect(paused).not.toHaveProperty("error");
+    await request("PUT", `${url}/rating`, 409, { rating: "helpful" });
+    await request("POST", `/api/v1/approvals/${approvalId}/resolve`, 200, { decision: "approve" });
+    await turnIn(chat, "completed");
+
+    const run = await request<AgentRunDetail>("GET", url, 200);
+    expect(run).toMatchObject({
+      status: "finished",
+      request: "Use memory.search for the release note.",
+      model,
+      toolCalls: 1,
+      approvals: 1,
+      // The stand-in provider is on this computer, and reported no usage.
+      costMissing: false,
+      unbilled: "local",
+      tools: [{ toolName: TOOL, status: "called", approval: "approved" }],
+    });
+    expect(run).not.toHaveProperty("costUsd");
+    expect(run).not.toHaveProperty("inputTokens");
+    expect(run).not.toHaveProperty("workTurnId");
+
+    const rated = { rating: "not_helpful", note: "It missed the date." } as const;
+    expect(await request("PUT", `${url}/rating`, 200, rated)).toMatchObject({ rating: rated });
+    const start = provider.requests.length;
+    await sent(chat, "And again.");
+    expect(completionBodies(start).join()).not.toContain("missed the date");
+
+    await request("POST", `${chat}/delegate`, 200, {
+      objective: "Check the ledgers.",
+      roles: [agent.roleId],
+      providerId,
+      model,
+    });
+    const page = await list();
+    expect(page.items.map(({ origin, status }) => [origin, status])).toEqual([
+      ["delegated", "finished"],
+      ["chat", "finished"],
+      ["chat", "finished"],
+    ]);
+    expect(page.items[0]).toMatchObject({ sessionId, assignment: expect.any(String), model });
+    expect(page.totals).toMatchObject({ runs: 3, unbilledRuns: 3, tokensMissingRuns: 3, notHelpful: 1, helpful: 0 });
+    expect(page.options).toMatchObject({
+      agents: expect.arrayContaining([{ agentId: agent.agentId, name: "Agent busy" }]),
+      models: [model, other].filter((name) => page.options!.models.includes(name)),
+    });
+    expect((await list("&status=failed")).items).toEqual([]);
+    expect((await list("&from=2020-01-01T00:00:00Z&to=2020-01-02T00:00:00Z")).totals?.runs).toBe(0);
+    await request("GET", "/api/v1/agent-activity?status=succeeded", 400);
+    await request("GET", "/api/v1/agent-activity/turn/missing", 404);
+    await request("GET", `${url}?workspaceId=elsewhere`, 404);
+    await request("PUT", `${url}/rating?workspaceId=elsewhere`, 404, { rating: "helpful" });
+
+    // The work stays on record under its role once the agent is gone.
+    await request("POST", `/api/v1/agents/${agent.agentId}/archive`, 200, {});
+    await request("DELETE", `/api/v1/agents/${agent.agentId}?mode=hard`, 200);
+    const gone = await list();
+    expect(gone.items).toHaveLength(3);
+    expect(gone.items[0]).not.toHaveProperty("agentName");
+    expect(gone.options?.agents).toContainEqual({ agentId: agent.agentId, name: "busy-reader (deleted)" });
+  });
+
   async function request<T>(
-    method: "GET" | "POST" | "PATCH" | "DELETE",
+    method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE",
     url: string,
     status: number,
     payload?: object,
@@ -318,7 +397,7 @@ describe("a chat that uses an agent", { timeout: 60_000 }, () => {
     return (response.body ? response.json() : undefined) as T;
   }
 
-  async function inject(method: "GET" | "POST" | "PATCH" | "DELETE", url: string, payload?: object) {
+  async function inject(method: "GET" | "POST" | "PUT" | "PATCH" | "DELETE", url: string, payload?: object) {
     return await gateway.inject({
       method,
       url,
