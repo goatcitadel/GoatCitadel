@@ -1,6 +1,7 @@
 import type { FastifyPluginAsync, FastifyRequest } from "fastify";
 import {
   AgentAccessSchema,
+  AgentAppearanceSchema,
   AgentModelSchema,
   AgentRunLimitsSchema,
   AgentSpecialistSchema,
@@ -57,6 +58,7 @@ const createSchema = z.object({
   access: AgentAccessSchema.optional(),
   model: AgentModelSchema.optional(),
   limits: AgentRunLimitsSchema.optional(),
+  appearance: AgentAppearanceSchema.optional(),
   roleId: z.string().min(1),
   name: z.string().min(1),
   title: z.string().min(1),
@@ -72,6 +74,7 @@ const updateSchema = z.object({
   access: AgentAccessSchema.nullable().optional(),
   model: AgentModelSchema.nullable().optional(),
   limits: AgentRunLimitsSchema.nullable().optional(),
+  appearance: AgentAppearanceSchema.nullable().optional(),
   expectedUpdatedAt: z.string().min(1).max(64).optional(),
   name: z.string().min(1).optional(),
   title: z.string().min(1).optional(),

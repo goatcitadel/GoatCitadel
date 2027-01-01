@@ -113,6 +113,7 @@ export function classicFallbackPath(pathname: string): string {
   if (segment === "work") return detail === "schedules" ? "/ops/schedules" : "/ops/kanban";
   if (pathname === "/system/runtime/workers") return "/ops/workers";
   if (segment === "system") return (detail && classicSystemViews[detail]) || "/ops/runtime";
+  if (segment === "agents") return "/library/agents";
   // Classic's catalog. The view brings the operator back to this page: without it, that address means Skills.
   if (pathname === "/library/shared") return "/library/capabilities?view=shared";
   if (segment === "chat" && detail === "projects") {

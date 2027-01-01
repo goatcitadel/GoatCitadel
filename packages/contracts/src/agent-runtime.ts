@@ -48,7 +48,9 @@ export interface AgentRuntimePreview {
 }
 
 /** The system layer for a chat that uses an agent. Quoted, so saved text can't start a section of its own. */
-export function renderChatAgentInstructions(agent: FrozenChatAgent): string {
+export function renderChatAgentInstructions(
+  agent: Pick<FrozenChatAgent, "name" | "title" | "summary" | "instructions">,
+): string {
   const guidance = [
     `Name: ${oneLine(agent.name)}`,
     `Role: ${oneLine(agent.title)}`,

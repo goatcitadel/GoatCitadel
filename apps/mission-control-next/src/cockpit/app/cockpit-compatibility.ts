@@ -45,7 +45,6 @@ const libraryViews = new Set([
   "notes",
   "files",
   "artifacts",
-  "agents",
   "knowledge",
   "communications",
   "curator",
@@ -300,6 +299,7 @@ export function resolveCockpitCompatibility(input: string): CockpitResolution {
   )
     return native();
   if (area === "scripts" && parts.length === 1) return native();
+  if (area === "agents" && parts.length === 1) return native();
   if (area === "library") {
     // Notes are UUID-owned records. Keep malformed resource suffixes unavailable.
     if (
@@ -310,6 +310,8 @@ export function resolveCockpitCompatibility(input: string): CockpitResolution {
       url.searchParams.set("noteId", parts[2]!);
       return native("/library/notes");
     }
+    // Agents became an area of its own. The query it reads is the one the old page used, so it travels whole.
+    if (parts.length === 2 && section === "agents") return native("/agents");
     // Classic's catalog, reached from Suggested skills and tools, goes back there.
     if (parts.length === 2 && section === "capabilities" && url.searchParams.get("view") === "shared") {
       url.searchParams.delete("view");

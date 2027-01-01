@@ -3,7 +3,7 @@ import { act } from "react";
 import { createRoot, type Root } from "react-dom/client";
 import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { afterEach, beforeEach, expect, it, vi } from "vitest";
-import { LibraryImportedAgents } from "./LibraryImportedAgents";
+import { ImportedAgents } from "./ImportedAgents";
 import { CockpitNavigationProvider } from "../../app/CockpitNavigationProvider";
 import { __resetSessionDraftsForTests } from "../../../features/native-routes/library/session-drafts";
 import { notifyGatewayAccessChanged } from "@goatcitadel/mission-control-shared/api/access-scope";
@@ -33,7 +33,7 @@ let root: Root, host: HTMLDivElement, client: QueryClient;
 beforeEach(() => {
   vi.resetAllMocks();
   __resetSessionDraftsForTests();
-  window.history.replaceState({}, "", "/library/agents?view=catalog&entryId=entry");
+  window.history.replaceState({}, "", "/agents?view=catalog&entryId=entry");
   api.list.mockResolvedValue({ items: [entry], workspaceId: "one" });
   api.read.mockResolvedValue(entry);
   host = document.createElement("div");
@@ -50,9 +50,7 @@ async function render(show = true) {
   await act(async () =>
     root.render(
       <QueryClientProvider client={client}>
-        <CockpitNavigationProvider>
-          {show ? <LibraryImportedAgents workspaceId="one" /> : null}
-        </CockpitNavigationProvider>
+        <CockpitNavigationProvider>{show ? <ImportedAgents workspaceId="one" /> : null}</CockpitNavigationProvider>
       </QueryClientProvider>,
     ),
   );

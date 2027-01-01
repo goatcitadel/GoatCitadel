@@ -524,7 +524,7 @@ Navigation tabs currently implemented:
 - Trail Files: workspace listing, preview, and file writing.
   - Includes beginner artifact templates and template-to-file creation helpers.
 - Memory Pasture: workspace area and `memory/*` breakdown.
-- Library → Agents supports [editable specialist profiles](./AGENT_SPECIALISTS.md) for delegated work in Chat.
+- The Agents area (`/agents`) edits [specialist profiles](./AGENT_SPECIALISTS.md) for delegated work in Chat. Classic keeps its page at `/library/agents`.
 - Pulse (Activity): realtime event feed.
 - Bell Tower (Cron): scheduled jobs state.
 - Runs (Sessions): session health and spend totals.

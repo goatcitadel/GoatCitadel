@@ -17,6 +17,16 @@ export function useProviderLabelLookup(enabled = true): (providerId?: string) =>
     providerId ? providers.find((provider) => provider.providerId === providerId)?.label || undefined : undefined;
 }
 
+/** The configured providers with their sign-in state, from the same read (and query key) as their display names. */
+export function useConfiguredProviders(enabled = true) {
+  return useQuery({
+    queryKey: ["system", "llm-config-labels"],
+    queryFn: fetchLlmConfig,
+    enabled,
+    staleTime: LABEL_STALE_MS,
+  }).data?.providers;
+}
+
 /** A provider's resolved sign-in mode, from the same LLM config read (and query key) as its display name. */
 export function useProviderAuthMode(providerId: string | undefined): LlmProviderAuthMode | undefined {
   const config = useQuery({

@@ -47,6 +47,16 @@ describe("agent configuration", () => {
     expect(changedAgentConfigFields(before, after)).toEqual(["model", "limits"]);
   });
 
+  it("keeps an icon or a color, and leaves both out when unset", () => {
+    const before = agentConfigFromProfile(profile);
+    expect("appearance" in before).toBe(false);
+    const after = agentConfigFromProfile({ ...profile, appearance: { icon: "shield", tint: "teal" } });
+    expect(changedAgentConfigFields(before, after)).toEqual(["appearance"]);
+    for (const appearance of [{}, { icon: "https://example.com/a.png" }, { tint: "#ff0000" }]) {
+      expect(AgentConfigSchema.safeParse({ ...before, appearance }).success).toBe(false);
+    }
+  });
+
   it("refuses settings that nothing enforces yet", () => {
     const config = agentConfigFromProfile(profile);
     expect(AgentConfigSchema.safeParse({ ...config, delegation: { maxWorkers: 1 } }).success).toBe(false);

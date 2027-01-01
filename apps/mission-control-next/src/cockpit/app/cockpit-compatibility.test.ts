@@ -129,7 +129,7 @@ describe("Cockpit compatibility coverage", () => {
     "/work/runs/a%2Fb",
     "/system/activity",
     "/library/knowledge",
-    "/library/agents?view=catalog",
+    "/agents?view=catalog",
     "/library/communications?workspaceId=w#compose",
     "/system/browser-sessions?sessionId=s%2F1",
     "/system/repairs",

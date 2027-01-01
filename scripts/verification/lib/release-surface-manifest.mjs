@@ -595,6 +595,7 @@ export const COCKPIT_RELEASE_SURFACE_STATUS_BY_PATH = {
   "/library/files": "ship",
   "/library/artifacts": "ship",
   "/library/agents": "ship",
+  "/agents": "ship",
   "/library/knowledge": "ship",
   "/library/communications": "ship",
   "/library/prompt-packs": "ship",

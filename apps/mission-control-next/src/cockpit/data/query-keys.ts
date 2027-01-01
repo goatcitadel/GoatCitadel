@@ -16,6 +16,13 @@ export const queryKeys = {
   directory: (): TopicKey => ["system", "directory"],
   workspaces: (citadelId?: string): TopicKey => ["system", "directory", "workspaces", citadelId ?? "all"],
   citadels: (): TopicKey => ["system", "directory", "citadels"],
+  agentsAll: (): TopicKey => ["agents"],
+  agents: (): TopicKey => ["agents", "list"],
+  agent: (agentId: string): TopicKey => ["agents", "one", agentId],
+  agentEffective: (agentId: string): TopicKey => ["agents", "one", agentId, "effective"],
+  agentRevisions: (agentId: string): TopicKey => ["agents", "one", agentId, "revisions"],
+  /** A saved version never changes. */
+  agentRevision: (agentId: string, revision: number): TopicKey => ["agents", "one", agentId, "revision", revision],
   capabilities: (): TopicKey => ["skills", "capabilities"],
   capabilityConnectors: (workspaceId: string): TopicKey => ["mcp", "capability-connectors", workspaceId],
   /** One saved server's own record, read by a connector panel to check it can be switched on. */

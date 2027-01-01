@@ -7678,6 +7678,13 @@ const SCHEMA_MIGRATION_GROUPS: SqliteMigrationGroup[] = [
           addColumnIfMissingIfTableExists(db, "agent_profiles", "limits_json", "TEXT");
         },
       },
+      {
+        version: 304,
+        name: "agent_profile_appearance",
+        up: (db) => {
+          addColumnIfMissingIfTableExists(db, "agent_profiles", "appearance_json", "TEXT");
+        },
+      },
     ],
   },
 ];

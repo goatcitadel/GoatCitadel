@@ -45,12 +45,12 @@ export const COCKPIT_VISUAL_MANIFEST = [
     readySelector: currentAreaViewSelector("Work views", href),
   })),
   ...[
-    ["capabilities", "/library/shared", "Suggested skills and tools", "/library/agents"],
+    ["capabilities", "/library/shared", "Suggested skills and tools", "/agents"],
     ["memory", "/library/memory", "Memory"],
     ["notes", "/library/notes", "Notes", "/library/files"],
     ["files", "/library/files", "Files"],
     ["artifacts", "/library/artifacts", "Artifacts", "/library/files"],
-    ["prompt-packs", "/library/prompt-packs", "Prompt packs", "/library/agents"],
+    ["prompt-packs", "/library/prompt-packs", "Prompt packs", "/agents"],
   ].map(([slug, href, readyText, tabHref = href]) => ({
     slug: `cockpit-library-${slug}`,
     href,

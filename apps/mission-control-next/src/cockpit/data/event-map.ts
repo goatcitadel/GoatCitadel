@@ -217,7 +217,7 @@ const SOURCE_RULES = new Map<string, Rule>([
   ["tools", (e) => (e.eventType === "tool_invoked" ? effect([], ["tools"]) : effect(TOOL_KEYS, ["tools"]))],
   ["policy", (e) => (e.eventType === "tool_invoked" ? effect([], ["tools"]) : effect(TOOL_KEYS, ["tools"]))],
   ["mcp", (e) => (e.eventType === "tool_invoked" ? effect([], ["mcp"]) : effect(MCP_KEYS, ["mcp"]))],
-  ["agents", () => effect([queryKeys.capabilities(), ["work", "active-agents"]], ["agents"])],
+  ["agents", () => effect([queryKeys.agentsAll(), queryKeys.capabilities(), ["work", "active-agents"]], ["agents"])],
   [
     "files",
     () =>

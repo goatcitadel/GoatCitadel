@@ -111,12 +111,13 @@ it("opens a full-height left drawer and hands off to Library without leaving the
   expect(drawer.textContent).toContain("New chat");
   const destinations = [...drawer.querySelectorAll<HTMLAnchorElement>('nav[aria-label="Other areas"] a')];
   expect(destinations.map((link) => link.textContent?.trim())).toEqual([
+    "Agents",
     "Library",
     "Capabilities",
     "System",
     "Settings",
   ]);
-  await act(async () => destinations[0]!.click());
+  await act(async () => destinations[1]!.click());
   await vi.waitFor(() => expect(window.location.pathname).toBe("/library/files"));
   await vi.waitFor(() => expect(dialogOpen()).toBe(false));
 });

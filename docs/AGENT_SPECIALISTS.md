@@ -19,14 +19,14 @@ Suppose an update has to preserve offline data. The same release question should
 
 ## Edit and delegate
 
-1. In Cockpit, open **Library → Agents → Profiles**. Search by task, name, role ID, specialty or alias. Open a profile or choose **New agent profile**.
-2. A new role needs a permanent ID, name, title and summary. Choose **Write instructions** or start with a built-in role. A template copies the shipped instructions. Later changes to the template do not replace the copy.
-3. Fill in all five fields. Give a specific decision or artifact in **What to return** and describe what to report if evidence or access is missing. **Preview delegated instructions** shows the text the Gateway will quote for the worker.
-4. Choose **Review agent save**, inspect the proposed instructions, then confirm. A profile applies across workspaces on this installation. Keep credentials and private data out. The selected provider can receive the instructions and each assigned step retains a copy.
+1. In Cockpit, open **Agents**. Search by name or task. Open an agent or choose **New agent**.
+2. A new agent needs a name, a title and a short description. Its permanent ID comes from the name unless you type one under **Search words and ID**. Start from scratch, from a built-in role or with a copy of one of your agents. Starting from a role copies its shipped instructions and switches on no tools or skills. Later changes to the role do not replace the copy.
+3. In **Instructions**, fill in all five fields. Give a specific decision or artifact in **What it returns** and describe what to report if evidence or access is missing. **See what the model gets** shows the text a chat adds for this agent.
+4. Choose **Review and save**. The review lists each change and the version it will save. An agent applies across workspaces on this installation. Keep credentials and private data out. The selected provider can receive the instructions and each assigned step retains a copy.
 5. In a Chat with a completed turn, open **Inspect → Conversation → Subagents and coding delegates**. On narrow screens, open **What ran** on a completed turn and select **Conversation**. Supervised delegation and resumable runs must be available. **Manual only** lets you request a plan without receiving automatic suggestions. Choose **Specialist for this plan**, then **Suggest delegation**. The objective comes from the current draft or latest user message. Open **Review specialist instructions** and check the objective and role before choosing **Approve delegation**. **Dismiss plan** cancels the proposal without starting work.
-6. **Use built-in defaults** replaces the draft instructions for a built-in role. **Remove instructions from draft** clears a custom role's instructions. Both require saving. Archiving removes the profile from active selection. Chat leaves an archived role out of the plans it suggests and says so. If none of its suggested roles is active, **Ask before delegating** answers directly. A plan, command or goal that names an archived role is refused until you restore it. Restoring brings its saved guidance back.
+6. **Use the built-in instructions** replaces the draft instructions for a built-in role. Clear all five fields to remove a custom agent's instructions. Both require saving. Archiving removes the profile from active selection. Chat leaves an archived role out of the plans it suggests and says so. If none of its suggested roles is active, **Ask before delegating** answers directly. A plan, command or goal that names an archived role is refused until you restore it. Restoring brings its saved guidance back.
 
-If another editor saves a change first, close the review and choose **Refresh agent profiles**. Your draft stays visible. Copy any text you want to keep before choosing **Discard agent changes** to load the newer version.
+If the agent is changed somewhere else first, nothing is saved and your draft stays. **Keep my changes** puts the fields you edited on top of the newest version, for you to review again. **Discard my changes** loads the newest version.
 
 ## Check whether the roles behave differently
 
@@ -85,7 +85,7 @@ An older GoatCitadel release can't read a message that was admitted with an agen
 
 ## Limit what an agent may use
 
-An agent can carry limits in `access`. Send it when you create an agent or change one. `null` removes the limits, and leaving it out keeps them. There is no screen for this yet.
+An agent can carry limits in `access`. Send it when you create an agent or change one. `null` removes the limits, and leaving it out keeps them. In Cockpit, they are under **Skills and tools** and **Memory** in the agent's editor.
 
 ```json
 {
@@ -124,7 +124,7 @@ What the limits don't cover:
 
 ## Choose an agent's model and run limits
 
-An agent can carry a `model` and `limits`. Both are optional, and so is every field in them. Send them like `access`: `null` removes one, and leaving it out keeps it. There is no screen for this yet.
+An agent can carry a `model` and `limits`. Both are optional, and so is every field in them. Send them like `access`: `null` removes one, and leaving it out keeps it. In Cockpit, they are under **Model** and **Limits** in the agent's editor.
 
 ```json
 {
@@ -165,9 +165,9 @@ The limits are for one run: one reply, or one piece of work given to a worker. T
 
 ## Saved versions
 
-The Gateway keeps every saved change to a profile as a numbered version: name, title, summary, specialties, suggested tools, aliases, composer preset, model, limits and custom instructions. A version is never rewritten and does not expire. Permanently deleting a custom agent deletes its versions too.
+The Gateway keeps every saved change to a profile as a numbered version: name, title, summary, specialties, suggested tools, aliases, composer preset, model, limits, icon and custom instructions. A version is never rewritten and does not expire. Permanently deleting a custom agent deletes its versions too.
 
-There is no screen for this yet. The Gateway offers:
+In Cockpit, **History** in an agent's menu compares versions and restores one. The Gateway offers:
 
 | Request | Result |
 | --- | --- |
