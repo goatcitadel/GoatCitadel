@@ -103,7 +103,12 @@ import {
 import { withSentAnthropicEffort } from "./anthropic-reasoning-budget.js";
 import { withoutTemperatureProviderRefuses } from "./llm-preferred-temperature.js";
 import { resolveLlmReasoningProfile, resolveReasoningCapability } from "./llm-reasoning-profile.js";
-import { isLocalQwenModel, localModelReasoningEfforts, QWEN_THINKING_OFF } from "./local-chat-prompt.js";
+import {
+  isLocalQwenModel,
+  localModelReasoningEfforts,
+  orderLocalChatMessages,
+  QWEN_THINKING_OFF,
+} from "./local-chat-prompt.js";
 import { managedQwenPayload, readyQwenProbe } from "./qwen-chat-cache.js";
 import { anthropicProviderAdapter } from "./llm-provider-anthropic.js";
 import { bedrockProviderAdapter } from "./llm-provider-bedrock.js";
@@ -2589,7 +2594,14 @@ export class LlmService {
     model: string,
     attribution: ModelUsageAttributionContext,
   ): Promise<ChatCompletionResponse> {
-    const normalizedMessages = normalizeProviderMessages(request.messages, model);
+    const normalizedMessages = normalizeProviderMessages(
+      attribution.callKind === "chat_initial" &&
+        resolved.provider.providerId === "llamacpp" &&
+        isLocalChatEndpoint(resolved.provider)
+        ? orderLocalChatMessages(request.messages, model)
+        : request.messages,
+      model,
+    );
 
     const payload: Record<string, unknown> = {
       model,
@@ -2733,7 +2745,14 @@ export class LlmService {
     model: string,
     attribution: ModelUsageAttributionContext,
   ): AsyncGenerator<Record<string, unknown>> {
-    const normalizedMessages = normalizeProviderMessages(request.messages, model);
+    const normalizedMessages = normalizeProviderMessages(
+      attribution.callKind === "chat_initial" &&
+        resolved.provider.providerId === "llamacpp" &&
+        isLocalChatEndpoint(resolved.provider)
+        ? orderLocalChatMessages(request.messages, model)
+        : request.messages,
+      model,
+    );
 
     const payload: Record<string, unknown> = {
       model,

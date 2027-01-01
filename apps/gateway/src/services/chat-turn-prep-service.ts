@@ -1,5 +1,6 @@
 import { chatMemorySetting, narrowMemoryMode, turnAgentCeiling } from "./agent-access-runtime.js";
-import { isPlainLocalQuestion } from "./local-chat-prompt.js";
+import { isLocalQwenModel, isPlainLocalQuestion } from "./local-chat-prompt.js";
+import { sourcePasteTokens } from "./chat-source-blocks.js";
 import { buildUserMessagePrompt } from "./chat-turn-user-message.js";
 import { CHAT_TURN_BINDING_INSTRUCTION_PREFIX, formatWorkPassportInstruction } from "./work-passport-service.js";
 import { buildNaturalMemoryReviewInstruction, isNaturalMemoryReviewOnlyTurn } from "./memory-intent-service.js";
@@ -1296,6 +1297,22 @@ export async function prepareAgentChatTurn(
     userMessage.sourceAuthority === "operator" &&
     isNaturalMemoryReviewOnlyTurn(userMessage.content),
   );
+  const sessionState = await sessionStatePromise;
+  const hasExplicitParentTurnId = Object.prototype.hasOwnProperty.call(options ?? {}, "parentTurnId");
+  const parentTurnId = hasExplicitParentTurnId ? options?.parentTurnId : sessionState.activeLeafTurnId;
+  const pathTurnIds = parentTurnId ? buildSelectedPathTurnIds(sessionState.turnLineageById, parentTurnId) : [];
+  // A short manual follow-up must not replace the first system message ahead of a
+  // large source paste. Keep the normal prompt, without changing tool admission.
+  const useCompactPrompt =
+    compactLocal &&
+    !(
+      isLocalQwenModel(effectiveProviderId ?? "", effectiveModel ?? "") &&
+      pathTurnIds.slice(-6).some((id) => {
+        const trace = sessionState.tracesById.get(id);
+        const prior = trace && sessionState.messagesById.get(trace.userMessageId);
+        return prior && sourcePasteTokens(prior) > 0;
+      })
+    );
   let baseAgentInstruction: ChatCompletionRequest["messages"][number]["content"] | undefined;
   let operatorProfile: FrozenOperatorProfile | undefined;
   if (baseSystemPromptEnabled) {
@@ -1319,7 +1336,7 @@ export async function prepareAgentChatTurn(
     // lets the host leave out tools this turn's policy denies. Quick-web turns
     // use a stub prefix that ignores the toolset, so skip the lookup for them.
     let promptCapabilityCatalog: BaseAgentPromptToolset = { toolNames: [] };
-    if (!compactLocal && !quickWebTurn && host.resolveBasePromptCapabilityCatalog) {
+    if (!useCompactPrompt && !quickWebTurn && host.resolveBasePromptCapabilityCatalog) {
       try {
         promptCapabilityCatalog = withoutUnofferedCodeModeTools(
           withoutUnadmittedFanout(
@@ -1347,7 +1364,7 @@ export async function prepareAgentChatTurn(
       };
     baseAgentInstruction = renderBaseAgentSystemPromptBlocks(
       buildBaseAgentSystemPrompt({
-        compactLocal,
+        compactLocal: useCompactPrompt,
         mode: effectiveMode,
         normalizationProfile: normalized.normalizationProfile,
         runtimeInfo: {
@@ -1381,11 +1398,10 @@ export async function prepareAgentChatTurn(
     );
   }
   finishStage("capabilities");
-  const [rawResolvedGuidance, threadKnowledgeContext, sideChatSystemInstruction, sessionState] = await Promise.all([
+  const [rawResolvedGuidance, threadKnowledgeContext, sideChatSystemInstruction] = await Promise.all([
     resolvedGuidancePromise,
     threadKnowledgeContextPromise,
     sideChatSystemInstructionPromise,
-    sessionStatePromise,
   ]);
   const resolvedGuidance = normalizeResolvedRuntimeGuidance(rawResolvedGuidance, workspaceId);
   const goalCheckContext = await readGoalCheckContext(host, sessionId, userMessage.messageId);
@@ -1413,9 +1429,6 @@ export async function prepareAgentChatTurn(
     naturalMemoryReviewInstruction,
   );
 
-  const hasExplicitParentTurnId = Object.prototype.hasOwnProperty.call(options ?? {}, "parentTurnId");
-  const parentTurnId = hasExplicitParentTurnId ? options?.parentTurnId : sessionState.activeLeafTurnId;
-  const pathTurnIds = parentTurnId ? buildSelectedPathTurnIds(sessionState.turnLineageById, parentTurnId) : [];
   const contextPathTurnIds = quickWebTurn || options?.skipProviderPreparation ? [] : pathTurnIds;
   const conversationMessages = contextPathTurnIds.flatMap((turnId) => {
     const trace = sessionState.tracesById.get(turnId);

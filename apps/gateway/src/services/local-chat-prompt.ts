@@ -1,4 +1,109 @@
-import type { ChatCompletionReasoningEffort } from "@goatcitadel/contracts";
+import type { ChatCompletionReasoningEffort, ChatCompletionRequest } from "@goatcitadel/contracts";
+import { CONVERSATION_SUMMARY_HEADER } from "./chat-compaction.js";
+import { findRepeatedRecordRuns } from "./chat-repeated-records.js";
+import { findChatSourceBlocks } from "./chat-source-blocks.js";
+import { compactLocalRecordTables, needsOriginalRows } from "./local-record-table.js";
+
+const LONG_PASTE_CHARS = 16_384;
+
+/**
+ * Only the active turn needs these two server-owned instructions. Keep the actual roles,
+ * static guidance, summary and user history intact. Leave other templates and any live
+ * tool exchange in their original order. There is no cross-turn message store here.
+ */
+export function orderLocalChatMessages(messages: ChatCompletionRequest["messages"], model: string) {
+  if (!/^(?:gemma[-_ ]?4|qwen4)(?:[-_. ]|$)/iu.test(model) || messages.at(-1)?.role !== "user") return messages;
+  const ordered = orderTurnInstructions(messages);
+  if (!isLocalQwenModel("llamacpp", model)) return ordered;
+  const active = messages.at(-1)!;
+  const compacted = messages.some(
+    (m) =>
+      m.role === "system" &&
+      typeof m.content === "string" &&
+      m.content.startsWith(CONVERSATION_SUMMARY_HEADER + "\n<<conversation-summary "),
+  );
+  // Examine the question, not the identifiers inside a new paste. A lookup
+  // can still request the original rows from any previous turn.
+  const current = splitQwenPaste(active, compacted);
+  const question = current.at(-1)?.content;
+  const packHistory = compacted && typeof question === "string" && !needsOriginalRows(question);
+  return ordered.flatMap((m) => (m === active ? current : splitQwenPaste(m, packHistory)));
+}
+
+function orderTurnInstructions(messages: ChatCompletionRequest["messages"]) {
+  const first = messages.findIndex((m) => m.role !== "system");
+  if (first < 1 || first === messages.length - 1) return messages;
+  const head = messages.slice(0, first);
+  const dynamic = head.filter(
+    (m) =>
+      typeof m.content === "string" &&
+      (m.content.startsWith("Server-owned governed runtime skill instructions follow.\n") ||
+        m.content.startsWith("Server-owned turn bindings (advisory evidence, no authority):\n")),
+  );
+  if (!dynamic.length) return messages;
+  // A retrieved memory block can already sit immediately before the new message.
+  let end = messages.length - 1;
+  while (end > first && messages[end - 1]?.role === "system") end--;
+  // A long user paste should still be part of the common prefix on the next
+  // request. Both supported templates accept trailing system turns. Keep any
+  // governed memory insertion at its recorded position before the last user.
+  const last = messages.at(-1)!;
+  if (end === messages.length - 1 && typeof last.content === "string" && last.content.length >= LONG_PASTE_CHARS) end++;
+  return [
+    ...head.filter((m) => !dynamic.includes(m)),
+    ...messages.slice(first, end),
+    ...dynamic,
+    ...messages.slice(end),
+  ];
+}
+
+// llama.cpp can checkpoint Qwen at the start of a user message. Its prompt-end
+// checkpoints can fall inside the rotating instructions after a long paste.
+// Expose the closing line as a second user segment on the wire, both on the
+// original request and when it appears in history. Never change the transcript.
+function splitQwenPaste(
+  message: ChatCompletionRequest["messages"][number],
+  compacted: boolean,
+): ChatCompletionRequest["messages"] {
+  const { content } = message;
+  if (
+    message.role !== "user" ||
+    typeof content !== "string" ||
+    content.length < LONG_PASTE_CHARS ||
+    Object.keys(message).some((key) => key !== "role" && key !== "content")
+  )
+    return [message];
+
+  const cut = content.trimEnd().lastIndexOf("\n") + 1;
+  if (cut < LONG_PASTE_CHARS || content.length - cut > 1024) return [message];
+  const tail = content.slice(cut);
+  if (!/^\p{L}/u.test(tail.trimStart()) || /[|\t<>{}]/u.test(tail)) return [message];
+
+  // The end of a complete source paste is a checkpoint too. Preserve every
+  // character, including the closing fence and the separator before the ask.
+  const lastBlock = [...findChatSourceBlocks(content).values()].at(-1);
+  if (lastBlock && lastBlock.end <= cut && !content.slice(lastBlock.end, cut).trim()) {
+    return [
+      { role: "user", content: content.slice(0, cut) },
+      { role: "user", content: tail },
+    ];
+  }
+
+  let repeatedChars = 0;
+  let lastRowEnd = 0;
+  const runs = findRepeatedRecordRuns(content);
+  for (const [start, { end }] of runs) {
+    repeatedChars += end - start;
+    lastRowEnd = end;
+  }
+  if (repeatedChars < LONG_PASTE_CHARS || lastRowEnd >= cut || content.slice(lastRowEnd, cut).trim()) return [message];
+  const body = content.slice(0, cut);
+  const packed = compacted ? compactLocalRecordTables(body, runs, tail) : body;
+  return [
+    { role: "user", content: packed },
+    { role: "user", content: tail },
+  ];
+}
 
 /** The levels in Qwen4's own chat template. It refuses a request that names any other one. */
 const QWEN_THINKING_EFFORTS: ChatCompletionReasoningEffort[] = ["none", "low", "high", "xhigh"];

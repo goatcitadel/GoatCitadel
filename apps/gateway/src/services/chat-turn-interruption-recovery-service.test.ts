@@ -1,8 +1,5 @@
-import fs from "node:fs";
-import os from "node:os";
-import path from "node:path";
-import { afterEach, describe, expect, it, vi } from "vitest";
-import { createSqliteAsyncStorage, Storage } from "@goatcitadel/storage";
+import { afterEach, beforeAll, describe, expect, it, vi } from "vitest";
+import { createSqliteAsyncStorage, type Storage } from "@goatcitadel/storage";
 import type { ChatMessageRecord, ChatTurnTraceCreateInput } from "@goatcitadel/contracts";
 import { TOOL_EFFECT_CLASSIFICATION_VERSION } from "@goatcitadel/contracts";
 import {
@@ -12,42 +9,18 @@ import {
   reconcileInterruptedChatTurns,
   type ChatTurnInterruptionRecoveryDeps,
 } from "./chat-turn-interruption-recovery-service.js";
+import {
+  MIGRATED_STORAGE_WARMUP_TIMEOUT_MS,
+  TempMigratedStorages,
+  warmMigratedStorage,
+} from "./migrated-storage.test-support.js";
 
-const createdRoots: string[] = [];
-const openStorages: Storage[] = [];
-
-afterEach(() => {
-  for (const storage of openStorages.splice(0)) {
-    try {
-      storage.close();
-    } catch {
-      // ignore
-    }
-  }
-  for (const root of createdRoots.splice(0)) {
-    try {
-      fs.rmSync(root, { recursive: true, force: true });
-    } catch {
-      // ignore
-    }
-  }
-});
+const storages = new TempMigratedStorages();
+beforeAll(warmMigratedStorage, MIGRATED_STORAGE_WARMUP_TIMEOUT_MS);
+afterEach(() => storages.cleanup());
 
 function createStorage(): Storage {
-  const root = fs.mkdtempSync(path.join(os.tmpdir(), "gc-turn-interruption-"));
-  createdRoots.push(root);
-  const dataDir = path.join(root, "data");
-  const transcriptsDir = path.join(dataDir, "transcripts");
-  const auditDir = path.join(dataDir, "audit");
-  fs.mkdirSync(transcriptsDir, { recursive: true });
-  fs.mkdirSync(auditDir, { recursive: true });
-  const storage = new Storage({
-    dbPath: path.join(dataDir, "goatcitadel.db"),
-    transcriptsDir,
-    auditDir,
-  });
-  openStorages.push(storage);
-  return storage;
+  return storages.open();
 }
 
 function buildDeps(storage: Storage): ChatTurnInterruptionRecoveryDeps & {

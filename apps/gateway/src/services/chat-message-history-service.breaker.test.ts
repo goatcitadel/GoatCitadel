@@ -174,6 +174,137 @@ describe("local chat history pressure", () => {
     }
   });
 
+  it.each([
+    [41_000, 7500, 6],
+    [53_000, 250, 6],
+    [40_000, 250, 0],
+  ] as const)(
+    "keeps the latest exchange while compacting repeated rows at %i tokens and %i new lines",
+    async (tokens, lines, boundary) => {
+      const fixture = createFixture();
+      try {
+        const ids = turnIds(7);
+        const state = createState(ids, usage("turn-7", tokens, dimension), "Keep the rule.");
+        const prior = state.messagesById.get("user-turn-6")!;
+        prior.content =
+          Array.from(
+            { length: 1600 },
+            (_, i) => `Record ${i} | common category | waiting | message received | action completed normally`,
+          ).join("\n") + "\nPreserve event ordering.";
+        const next = message("new", "user", "More incoming rows. ".repeat(lines));
+        const result = await build(fixture.repo, state, ids, dimension, local, next);
+        if (!boundary) {
+          expect(fixture.repo.listCompactionStates("session-1", dimension.dimensionHash)).toEqual([]);
+          expect(result.some((entry) => entry.content === prior.content)).toBe(true);
+          return;
+        }
+        expect(result[0]?.content).toContain("Preserve event ordering");
+        expect(result.at(-1)?.content).toBe(next.content);
+        expect(result.at(-2)?.content).toBe(state.messagesById.get("assistant-turn-7")?.content);
+        expect(state.messagesById.get("user-turn-6")!.content).toContain("Record 1599");
+        expect(fixture.repo.listCompactionStates("session-1", dimension.dimensionHash)[0]?.boundaryTurnIds).toEqual(
+          turnIds(6),
+        );
+      } finally {
+        fixture.db.close();
+      }
+    },
+  );
+
+  it.each(["source", "protected", "ordinary"] as const)(
+    "reserves space below the normal threshold for a recent %s paste without losing the latest exchange",
+    async (kind) => {
+      const fixture = createFixture();
+      try {
+        const ids = turnIds(7);
+        const state = createState(ids, usage("turn-7", 49_000, dimension), "Keep the rule.");
+        const prior = state.messagesById.get("user-turn-6")!;
+        const body = Array.from({ length: 2600 }, (_, i) => `export const value${i} = ${i};`).join("\n");
+        prior.content =
+          "limits.ts\n```" + (kind === "ordinary" ? "text" : "ts") + "\n" + body + "\n```\nKeep decimals.";
+        const protectedIds = kind === "protected" ? ["turn-6"] : [];
+        const next = message("new", "user", "Continue.");
+        const result = await build(fixture.repo, state, ids, dimension, local, next, protectedIds);
+        const states = fixture.repo.listCompactionStates("session-1", dimension.dimensionHash);
+        if (kind === "source") {
+          expect(states[0]?.boundaryTurnIds).toEqual(turnIds(6));
+          expect(result[0]?.content).toContain("limits.ts");
+          expect(result[0]?.content).toContain("Keep decimals.");
+          expect(result.some((entry) => entry.content === prior.content)).toBe(false);
+        } else {
+          if (kind === "ordinary") expect(states).toHaveLength(0);
+          expect(result.some((entry) => entry.content === prior.content)).toBe(true);
+        }
+        expect(result.at(-2)?.content).toBe(state.messagesById.get("assistant-turn-7")?.content);
+        expect(result.at(-1)?.content).toBe(next.content);
+        expect(state.messagesById.get("user-turn-6")!.content).toContain("value2599");
+      } finally {
+        fixture.db.close();
+      }
+    },
+  );
+
+  it.each(["protected", "code", "small"] as const)(
+    "leaves a %s penultimate paste in the recent transcript at normal pressure",
+    async (kind) => {
+      const fixture = createFixture();
+      try {
+        const ids = turnIds(7);
+        const state = createState(ids, usage("turn-7", 53_000, dimension), "Keep the rule.");
+        const prior = state.messagesById.get("user-turn-6")!;
+        const rows = Array.from(
+          { length: kind === "small" ? 80 : 1600 },
+          (_, i) => `Record ${i} | common category | waiting | message received | action completed normally`,
+        ).join("\n");
+        prior.content = kind === "code" ? "~~~text\n" + rows + "\n~~~" : rows;
+        const protectedIds = kind === "protected" ? ["turn-6"] : [];
+        const result = await build(fixture.repo, state, ids, dimension, local, undefined, protectedIds);
+        expect(result.some((entry) => entry.content === prior.content)).toBe(true);
+        expect(fixture.repo.listCompactionStates("session-1", dimension.dimensionHash)[0]?.boundaryTurnIds).toEqual(
+          turnIds(4),
+        );
+      } finally {
+        fixture.db.close();
+      }
+    },
+  );
+
+  it.each([true, false])(
+    "checks the immediate post-compaction receipt across a change in skills (matching %s)",
+    async (matching) => {
+      const fixture = createFixture();
+      try {
+        const records = usage("turn-9", 44_000, matching ? dimension : { ...dimension, dimensionHash: "other-skills" });
+        const state = createState(turnIds(11), records, "Keep the rule.");
+        for (const i of [6, 8, 10]) {
+          state.messagesById.get(`user-turn-${i}`)!.content =
+            Array.from(
+              { length: 1900 },
+              (_, row) => `Record ${row} | common category | waiting | message received | action completed normally`,
+            ).join("\n") + `\nPreserve the row order from ${i}.`;
+        }
+        const current = message("new", "user", "Continue.");
+        const boundary = () =>
+          fixture.repo.listCompactionStates("session-1", dimension.dimensionHash)[0]?.boundaryTurnIds;
+        await build(fixture.repo, state, turnIds(8), dimension, local, current);
+        expect(boundary()).toEqual(turnIds(6));
+        const pending = fixture.repo.getCompactionBreaker("session-1", dimension.dimensionHash);
+        expect(pending?.status).toBe("awaiting_evidence");
+        const result = await build(fixture.repo, state, turnIds(11), dimension, local, current);
+        if (matching) {
+          expect(boundary()?.length).toBeGreaterThanOrEqual(8);
+          expect(result[0]?.content).toContain("Preserve the row order from 8");
+          expect(result.at(-2)?.content).toBe(state.messagesById.get("assistant-turn-11")!.content);
+        } else {
+          expect(boundary()).toEqual(turnIds(6));
+          expect(fixture.repo.getCompactionBreaker("session-1", dimension.dimensionHash)).toEqual(pending);
+        }
+      } finally {
+        fixture.db.close();
+      }
+    },
+  );
+
   it("does not cross rich or protected turns even under local pressure", async () => {
     const fixture = createFixture();
     try {

@@ -1020,7 +1020,7 @@ const FEATURE_FLAGS_SETTING_KEY = "feature_flags_v1";
 // (updateFeatureFlags) primes the cache, so this TTL only bounds staleness for any
 // hypothetical out-of-band settings write.
 const FEATURE_FLAGS_CACHE_TTL_MS = 1_000;
-const TERMINAL_CHAT_STREAM_ADMISSION_RELEASE_TIMEOUT_MS = 30_000; // Covers multiple post-commit ownership epochs.
+const TERMINAL_CHAT_STREAM_ADMISSION_RELEASE = { timeoutMs: 30_000, progressGraceMs: 30_000 };
 import { DeviceTokenVault } from "./device-token-vault.js";
 
 export const MEMORY_ITEM_STATUS_VALUES = new Set(["active", "forgotten"]);
@@ -2171,6 +2171,7 @@ export class GatewayService {
       chatAsyncClarificationV1Enabled: async () => await this.isFeatureEnabled("chatAsyncClarificationV1Enabled"),
       registerOptionalUserInput: (input, prompt) => registerChatOptionalInput(this.storage, input, prompt),
       readOptionalUserInput: (input) => readChatOptionalInput(this.storage, input),
+      isLoopbackLlamaChat: () => Boolean(this.llmService.getLocalChatRuntime("llamacpp")),
       getModelContextWindow: (providerId, model) => this.llmService.getModelContextWindow(providerId, model),
       readRunUseUsd: async (sessionId, turnId) => await readGoalReplyUseUsd(this.storage, sessionId, turnId),
       readGoalUseLeftUsd: async (reply) => await readGoalUseLeftUsd(this.storage, reply),
@@ -6164,7 +6165,7 @@ export class GatewayService {
   }): Promise<boolean> {
     const outcome = await this.durableRunService.awaitTerminalChatAdmissionRelease({
       ...input,
-      timeoutMs: TERMINAL_CHAT_STREAM_ADMISSION_RELEASE_TIMEOUT_MS,
+      ...TERMINAL_CHAT_STREAM_ADMISSION_RELEASE,
     });
     const released = outcome.recoveryOutcome === "released" || outcome.recoveryOutcome === "already_released";
     this.recordDevDiagnostic({
