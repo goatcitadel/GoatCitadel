@@ -503,7 +503,9 @@ describe("DurableRunService", () => {
     }
     runs.set("blocked", createRun("blocked", "queued", "chat.post_commit.effect"));
     runs.set("ready", createRun("ready", "queued", "chat.post_commit.effect"));
-    const service = new DurableRunService(createContext(runs, [], []) as unknown as ServiceContext, {
+    const context = createContext(runs, [], []);
+    const scans = vi.spyOn(context.storage.durableRuns, "listRunIdsByStatus");
+    const service = new DurableRunService(context as unknown as ServiceContext, {
       backgroundTasks: new Set<Promise<void>>(),
       workflowRegistry: {
         executeWorkflow: vi.fn(),
@@ -517,6 +519,7 @@ describe("DurableRunService", () => {
     };
     const hints = new Set(["blocked", "ready", "missing"]);
     expect((await worker.claimNextQueuedRun(hints))?.runId).toBe("ready");
+    expect(scans).not.toHaveBeenCalled();
     expect(runs.get("blocked")?.status).toBe("queued");
     runs.set("ready", createRun("ready", "queued", "chat.post_commit.effect"));
     expect((await worker.claimNextQueuedRun(hints))?.runId).toBe("older");

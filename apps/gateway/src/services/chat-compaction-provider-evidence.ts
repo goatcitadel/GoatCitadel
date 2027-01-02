@@ -1,5 +1,9 @@
 import { createHash } from "node:crypto";
-import type { ChatTurnTraceRecord } from "@goatcitadel/contracts";
+import type {
+  ChatCompactionBreakerRecord,
+  ChatCompactionStateRecord,
+  ChatTurnTraceRecord,
+} from "@goatcitadel/contracts";
 import type { ChatCompactionDimension } from "./chat-message-history-service.js";
 import type { ChatTurnSessionState } from "./chat-turn-prep-service.js";
 
@@ -68,6 +72,64 @@ export function resolveExactFirstProviderUsage(
     inputTokens: usage.reportedInputTokens,
     observedTurnCount: branchTurnIds.length,
   };
+}
+
+/** Resolve a pending measurement separately from the pressure of the current request. */
+export function resolvePendingCompactionEvidence(input: {
+  sessionState?: ChatTurnSessionState;
+  branchTurnIds: string[];
+  dimension: ChatCompactionDimension;
+  breaker?: ChatCompactionBreakerRecord;
+  compatibleState?: ChatCompactionStateRecord;
+  local: boolean;
+  urgent: boolean;
+  normalRearm: number;
+  triggerTokens: number;
+}) {
+  const { dimension, breaker, compatibleState, local, urgent, normalRearm, triggerTokens } = input;
+  const headEvidence = breaker?.pendingBranchHeadTurnId
+    ? resolveExactFirstProviderUsage(
+        input.sessionState,
+        input.branchTurnIds,
+        dimension,
+        breaker.pendingBranchHeadTurnId,
+      )
+    : undefined;
+  // A different skill selection can intervene before this route runs again.
+  // Only recover the immediate child of the pending head on this exact branch,
+  // and only for the same still-valid durable boundary. Never use it as a
+  // measurement of today's full prompt.
+  const pendingCount = breaker?.pendingObservedTurnCount;
+  const delayedEvidence =
+    local &&
+    !headEvidence &&
+    compatibleState &&
+    breaker?.status === "awaiting_evidence" &&
+    breaker.pendingStateKey === compatibleState.stateKey &&
+    pendingCount !== undefined &&
+    pendingCount === compatibleState.observedTurnCount &&
+    pendingCount > 0 &&
+    pendingCount < input.branchTurnIds.length &&
+    input.branchTurnIds[pendingCount - 1] === breaker.pendingBranchHeadTurnId
+      ? resolveExactFirstProviderUsage(
+          input.sessionState,
+          input.branchTurnIds.slice(0, pendingCount + 1),
+          dimension,
+          breaker.pendingBranchHeadTurnId,
+        )
+      : undefined;
+  const pendingEvidence = headEvidence ?? delayedEvidence;
+  // A large retained input can keep even a successful compaction above 50%.
+  // Under renewed local pressure, allow a new window only after a substantial
+  // reduction and a measured 10% margin below the next trigger.
+  const rearmTokens =
+    urgent &&
+    compatibleState &&
+    pendingEvidence &&
+    pendingEvidence.inputTokens <= compatibleState.baselineInputTokens * 0.75
+      ? Math.max(normalRearm, Math.floor(triggerTokens * 0.9))
+      : normalRearm;
+  return { pendingEvidence, delayedEvidence, rearmTokens };
 }
 
 export function buildLegacyCompactionDimension(

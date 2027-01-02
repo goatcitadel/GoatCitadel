@@ -1000,6 +1000,7 @@ describe("GatewayService retained stream facade behavior", () => {
       sessionId: "session-1",
       turnId: "turn-1",
       timeoutMs: 30_000,
+      progressGraceMs: 30_000,
     });
 
     gateway.storage.chatStreamEvents.getByEventId = vi.fn(() => ({ turnId: "turn-1", sequence: 2 }));

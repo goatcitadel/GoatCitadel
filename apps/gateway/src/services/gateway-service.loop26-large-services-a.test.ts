@@ -663,6 +663,7 @@ describe("GatewayService loop 26 stream and runtime behavior", () => {
       sessionId: "session-1",
       turnId: "turn-1",
       timeoutMs: 30_000,
+      progressGraceMs: 30_000,
     });
   });
 

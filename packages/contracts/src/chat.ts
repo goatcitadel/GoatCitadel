@@ -1360,6 +1360,21 @@ export interface ChatTurnCompletionRecord {
   latencyMs?: number;
   providerCallCount?: number;
   firstProviderRequestUsage?: ChatTurnFirstProviderRequestUsageRecord;
+  /** Static checks of an explicitly requested TypeScript function. No source or draft text is retained here. */
+  codeVerification?: {
+    correction: "unsupported" | "not_needed" | "unavailable" | "rejected" | "unchanged" | "applied";
+    /** A bounded static edit can repair an explicit clamp without another model call. */
+    staticClamp?: "min" | "max";
+    /** Static checks of independent window and exclusive input limits, separate from a user example. */
+    inputLimit?: "matched" | "mismatched" | "unsupported";
+    initialInputLimit?: "matched" | "mismatched" | "unsupported";
+    staticInputLimit?: true;
+    diagnostics: number[];
+    initialDiagnostics?: number[];
+    example?: "unsupported" | "matched" | "mismatched";
+    initialExample?: "unsupported" | "matched" | "mismatched";
+    unresolved?: number;
+  };
   /** Local turn diagnostics, only for a single llama.cpp call without fallback. */
   localInference?: {
     /** Gateway prompt preparation, prior to the agent runner. */

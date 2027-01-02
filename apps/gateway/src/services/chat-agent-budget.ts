@@ -137,6 +137,8 @@ export interface ResolveChatExecutionBudgetInput {
   readonly modelOutputTokenLimit?: number;
   /** Known context window of the routed model. Read only for local models. */
   readonly readContextWindowTokens?: () => number | undefined;
+  /** Locality is resolved by the runtime, never inferred from a model name. */
+  readonly readLocalPrefillTokens?: () => number | undefined;
   /** Heartbeats, scheduled jobs and delegated helpers stay within one window. Coding on a local model does not. */
   readonly singleWindow?: boolean;
   /** The limits the user set for a Chat reply. Missing means none. */
@@ -175,7 +177,18 @@ export function resolveChatExecutionBudget(input: ResolveChatExecutionBudgetInpu
   // Prompt Lab compares like with like, and background work has its cost checked before it is sent.
   if (input.promptLabHarness || input.promptLabExplicitTools || input.singleWindow) return budget;
   const { maxTokens: _modelEndsItsReply, ...openEnded } = budget;
-  return openEnded;
+  const prompt =
+    input.providerId === "llamacpp" && budget.profile !== "quick_web" ? input.readLocalPrefillTokens?.() : undefined;
+  if (!prompt || !Number.isFinite(prompt) || prompt < 16_384) return openEnded;
+  // Allow a cold read at 320 tokens/s plus startup, capped at eight minutes.
+  // This is a single turn deadline. Retries and tool loops share it.
+  const readMs = Math.min(480_000, 30_000 + Math.ceil((prompt * 1000) / 320));
+  const added = Math.max(0, readMs - budget.completionTimeoutMs);
+  return {
+    ...openEnded,
+    completionTimeoutMs: budget.completionTimeoutMs + added,
+    turnBudgetMs: budget.turnBudgetMs + added,
+  };
 }
 
 function resolveSizedExecutionBudget(input: ResolveChatExecutionBudgetInput): ChatExecutionBudget {
