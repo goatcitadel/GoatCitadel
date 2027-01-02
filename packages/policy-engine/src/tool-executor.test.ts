@@ -288,6 +288,7 @@ describe("executeTool", () => {
       includeHidden: false,
       limit: 10,
       contextRadius: 0,
+      withoutAgentNotesFor: "sess-search",
     });
     expect(result).toMatchObject({ scope: "all", query: "anything", hits: [] });
   });
