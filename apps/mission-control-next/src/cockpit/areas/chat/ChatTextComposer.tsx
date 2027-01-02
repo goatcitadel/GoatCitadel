@@ -16,6 +16,7 @@ import {
 } from "./ChatComposerTools";
 import type { ModelOptionsRequest } from "./ChatModelOptionsButton";
 import { ChatComposerMenus } from "./ChatComposerPlusMenu";
+import { useAgentChoice } from "./ChatAgentSlots";
 import { ComposerSuggestionsHint, composerDescribedBy } from "./ChatComposerSuggestionsHint";
 import { useComposerSuggestions } from "./use-composer-suggestions";
 import { channelReplyBlock, channelReplyPlaceholder } from "./channel-composer";
@@ -46,12 +47,8 @@ import { useChatGoalUi } from "./chat-goal-ui";
 /** Short route checks are not worth announcing; only a check that outlasts this delay is shown. */
 export const ROUTE_CHECK_HINT_DELAY_MS = 700;
 
-export function cockpitSendBlockReason(props: ComposerProps): string | null {
-  return composerSendBlock(props)?.message ?? null;
-}
-
 export function ChatTextComposer({
-  props,
+  props: surface,
   onOpenSchedules,
   gatewayUnavailable = false,
   approvalClosed = false,
@@ -68,6 +65,7 @@ export function ChatTextComposer({
   /** Lets the conversation open the model choice: the model button's popover, or the phone's options sheet. */
   chooseModelRef?: ModelOptionsRequest;
 }) {
+  const { props, agentChoice } = useAgentChoice(surface);
   const capture = getWorkflowSkillCaptureDisplay(props.draft);
   const sourcesPanelId = useId();
   // A phone in landscape needs the same compact controls even after it crosses the width breakpoint.
@@ -286,6 +284,7 @@ export function ChatTextComposer({
           onOptionsOpenChange={changeOptionsOpen}
           onChooseModel={() => modelOptionsRequest.current?.()}
         />
+        {agentChoice(phone)}
         <DeferredChatTalkStrip state={props.voiceTalkStrip ?? null} onToggle={() => props.onToggleVoiceTalk?.()} />
         <label htmlFor="cockpit-chat-draft" className="sr-only">
           Message

@@ -1,5 +1,5 @@
 import { useEffect } from "react";
-import { Command, Library, Paperclip, Target } from "lucide-react";
+import { Bot, Command, Library, Paperclip, Target } from "lucide-react";
 import { ChatComposerModeOptions } from "./ChatComposerControls";
 import { ChatMediaControls } from "./ChatMediaControls";
 import { ChatOptionRow } from "./ChatOptionRow";
@@ -23,7 +23,7 @@ export function ChatComposerPlusMenuContent({
 }) {
   const disabled = props.historicalReadOnly || props.sending;
   const sourceControls = props.externalSourceControls;
-  const sessionId = props.selectedSessionId;
+  const { selectedSessionId: sessionId, onChooseAgent } = props;
   // The goal form takes focus when it opens, so its code should be here by then.
   useEffect(() => {
     if (!modesOnly && !channelConversation && sessionId) void import("./ChatGoalCard").catch(() => undefined);
@@ -62,6 +62,14 @@ export function ChatComposerPlusMenuContent({
           disabled={!props.composerPalette?.enabled}
           onClick={() => act(() => props.composerPalette?.onOpen(), true)}
         />
+        {onChooseAgent ? (
+          <ChatOptionRow
+            icon={<Bot aria-hidden="true" className="size-4 shrink-0" />}
+            label={props.currentAgentId ? "Change agent" : "Choose an agent"}
+            disabled={props.historicalReadOnly || Boolean(props.sessionControlBanner)}
+            onClick={() => act(onChooseAgent, true)}
+          />
+        ) : null}
         {channelConversation || !sessionId ? null : (
           <ChatOptionRow
             icon={<Target aria-hidden="true" className="size-4 shrink-0" />}

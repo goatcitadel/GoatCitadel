@@ -366,6 +366,7 @@ export function resolveOptimisticChatPrefs(
     ...current,
     mode: normalizedPatch.mode ?? current.mode,
     planningMode: normalizedPatch.planningMode ?? current.planningMode,
+    agentId: normalizedPatch.agentId !== undefined ? (normalizedPatch.agentId ?? undefined) : current.agentId,
     providerId: normalizedPatch.providerId !== undefined ? nextProviderId : current.providerId,
     model: normalizedPatch.model !== undefined ? nextModel : providerChanged ? undefined : current.model,
     imageProviderId: normalizedPatch.imageProviderId !== undefined ? nextImageProviderId : current.imageProviderId,

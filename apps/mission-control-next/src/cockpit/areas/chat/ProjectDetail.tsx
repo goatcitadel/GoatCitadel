@@ -22,6 +22,7 @@ import { restoreFocus } from "../../ui/focus-return";
 import { TechnicalDetails } from "../../ui/TechnicalDetails";
 import { hasSessionDraft, useSessionDraftVersion } from "../../../features/native-routes/library/session-drafts";
 import { ProjectEditor, projectDraftKey } from "./ProjectEditor";
+import { PreferredAgentsLine } from "./PreferredAgents";
 import { ProjectFanout } from "./ProjectFanout";
 import { ProjectReviewSection } from "./project-review/ProjectReviewSection";
 
@@ -133,6 +134,7 @@ export function ProjectDetail({
         <p className="break-words text-sm text-fg-secondary">{project.description || "No description provided."}</p>
         <p className="text-sm">{project.lifecycleStatus === "archived" ? "Archived project" : "Active project"}</p>
         <p className="break-all text-sm">Workspace path: {project.workspacePath}</p>
+        {project.preferredAgentIds ? <PreferredAgentsLine agentIds={project.preferredAgentIds} /> : null}
         {projectWorkspacePathProblem(project.workspacePath) ? (
           <Callout tone="warning" announce={false}>
             This project's folder is outside the workspace folder. Edit the project and choose a folder inside it, for

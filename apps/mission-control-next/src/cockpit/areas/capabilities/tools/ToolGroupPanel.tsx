@@ -9,6 +9,7 @@ import { RiskBadge } from "../../../ui/RiskBadge";
 import { Section } from "../../../ui/Section";
 import { StatusBadge } from "../../../ui/StatusBadge";
 import { TechnicalDetails } from "../../../ui/TechnicalDetails";
+import { AgentsNaming, groupRule } from "../../agents/AgentsNaming";
 import { GroupSwitch, GroupSwitchNotes, GroupSwitchState } from "./GroupSwitchParts";
 import { ToolGroupToolList } from "./ToolGroupToolList";
 import { ToolPolicyCheck } from "./ToolPolicyCheck";
@@ -92,6 +93,7 @@ function GroupDetails({
       <Section title="Tools in this group" headingLevel={3}>
         <ToolGroupToolList group={group} usage={usage} />
       </Section>
+      <AgentsNaming rule={(agent) => groupRule(agent, group)} />
 
       <NativeOwnerLink scope={group.groupId} href={SAFETY_RULES_HREF} className="flex min-h-6 items-center text-sm">
         Detailed rules are in Settings › Safety

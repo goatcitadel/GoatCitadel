@@ -63,6 +63,11 @@ vi.mock("@goatcitadel/mission-control-shared/api/workspaces", () => ({
   fetchWorkspaces: vi.fn(async () => ({ items: [] })),
 }));
 
+const agentsApi = vi.hoisted(() => ({ fetchAgents: vi.fn(async () => ({ items: [] as unknown[] })) }));
+vi.mock("@goatcitadel/mission-control-shared/api/operators-agents-files", async (original) => ({
+  ...(await original<object>()),
+  ...agentsApi,
+}));
 const featureState = vi.hoisted(() => ({ skillsInChat: undefined as boolean | undefined }));
 vi.mock("../../settings/feature-switches", async (original) => ({
   ...(await original<object>()),
