@@ -109,25 +109,23 @@ const workspacePackageFiles = [
   "packages/storage/package.json",
 ];
 
+let missingRequiredFile = false;
 for (const relPath of requiredFiles) {
-  const absPath = path.join(root, relPath);
+  let content;
   try {
-    await access(absPath, constants.F_OK | constants.R_OK);
+    content = await readFile(path.join(root, relPath), "utf8");
   } catch {
     errors.push(`Missing required file: ${relPath}`);
+    missingRequiredFile = true;
     continue;
   }
-  const expectedHeadings = requiredHeadings[relPath];
-  if (!expectedHeadings?.length) {
-    continue;
-  }
-  const content = await readFile(absPath, "utf8");
-  for (const heading of expectedHeadings) {
+  for (const heading of requiredHeadings[relPath] ?? []) {
     if (!content.includes(heading)) {
       errors.push(`File ${relPath} missing required heading: ${heading}`);
     }
   }
 }
+if (missingRequiredFile) reportValidationErrors();
 
 const agentsGuide = await readFile(path.join(root, "AGENTS.md"), "utf8");
 const securityGuide = await readFile(path.join(root, "SECURITY.md"), "utf8");
@@ -744,7 +742,11 @@ for (const relPath of workspacePackageFiles) {
   }
 }
 
-if (errors.length > 0) {
+if (errors.length > 0) reportValidationErrors();
+
+console.log("[docs:check] governance docs validation passed.");
+
+function reportValidationErrors() {
   console.error("[docs:check] governance docs validation failed:");
   for (const error of errors) {
     console.error(`- ${error}`);
@@ -752,14 +754,12 @@ if (errors.length > 0) {
   process.exit(1);
 }
 
-console.log("[docs:check] governance docs validation passed.");
-
 function extractRelativeMarkdownLinks(content) {
   const matches = content.matchAll(/\[[^\]]+\]\(([^)]+)\)/g);
   const links = [];
   for (const match of matches) {
     const target = match[1]?.trim();
-    if (!target || target.startsWith("http://") || target.startsWith("https://") || target.startsWith("#")) {
+    if (!target || target.startsWith("#") || /^[a-z][a-z0-9+.-]*:/i.test(target)) {
       continue;
     }
     links.push(target);

@@ -178,7 +178,7 @@ export function buildPlainApprovedToolFailureText(
   }
   // What the note tools say is written for the person reading it.
   if (isObsidianTool(toolName) && isToolExecutionError(failure.message)) {
-    return shorten(redactForChat(stripToolErrorPrefix(failure.message)));
+    return shorten(redactBeforeCut(stripToolErrorPrefix(failure.message)));
   }
   const cause = describeFailureCause(failure.message);
   const error = describeRawError(failure.message);

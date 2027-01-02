@@ -208,6 +208,23 @@ describe("buildPlainApprovedToolFailureText", () => {
     expect(text.length).toBeLessThanOrEqual(401);
   });
 
+  it("redacts both fragments of a credential in a truncated note error", () => {
+    const value = ["opaque", "credential", "value", "7319"].join("-");
+    vi.stubEnv("VENDOR_TOKEN", value);
+    try {
+      const reason = "The note can't be saved.";
+      const text = buildPlainApprovedToolFailureText("obsidian.append", {
+        message: `execution error: ${reason} Please check the operation details ${value.slice(0, 20)}\n…[shell output truncated: 90 bytes omitted]…\n${value.slice(9)}`,
+        kind: "failed",
+      });
+      expect(text).toContain(reason);
+      expect(text).not.toContain(value.slice(0, 6));
+      expect(text).not.toContain(value.slice(9));
+    } finally {
+      vi.unstubAllEnvs();
+    }
+  });
+
   it("keeps ordinary words and numbers that a setting also holds", () => {
     vi.stubEnv("VENDOR_AUTH_MODE", "token");
     vi.stubEnv("VENDOR_TOKEN_LIMIT", "12");

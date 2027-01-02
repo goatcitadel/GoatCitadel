@@ -97,4 +97,14 @@ describe("chat turn execution profile", () => {
     expect(resolveSustainedLocalCodingProfile(coding)).toBe("sustained_local_coding");
     expect(resolveSustainedLocalCodingProfile({ ...coding, advisoryPlanning: true })).toBe("standard");
   });
+
+  it.each([
+    ["Explain how to fix parser.ts", "standard"],
+    ["Could you explain how to fix parser.ts?", "standard"],
+    ["Review the repository for bugs that need a fix in parser.ts.", "standard"],
+    ["Explain what changed in parser.ts. Then fix parser.ts and run the tests.", "sustained_local_coding"],
+    ["Review the project.\n\nPlease run the tests in parser.ts.", "sustained_local_coding"],
+  ])("routes %s as %s", (content, expected) => {
+    expect(resolveSustainedLocalCodingProfile({ content, providerId: "ollama", durableEnabled: true })).toBe(expected);
+  });
 });

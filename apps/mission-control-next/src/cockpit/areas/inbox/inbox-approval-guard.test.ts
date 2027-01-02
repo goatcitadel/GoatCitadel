@@ -39,7 +39,7 @@ describe("inbox approval guard", () => {
     );
   });
 
-  it("blocks a changed action, scope, risk, expired record, or missing page", () => {
+  it("blocks a changed action, scope, risk, or missing page", () => {
     expect(
       canResolveInboxApproval(item, reviewed, { ...reviewed, preview: { path: "other.txt" } }, "workspace-a"),
     ).toBe(false);
@@ -50,17 +50,16 @@ describe("inbox approval guard", () => {
     expect(
       canResolveInboxApproval(item, reviewed, { ...reviewed, linkage: { workspaceId: "workspace-b" } }, "workspace-a"),
     ).toBe(false);
-    expect(
-      canResolveInboxApproval(
-        item,
-        reviewed,
-        { ...reviewed, expiresAt: "2026-09-28T00:00:00Z" },
-        "workspace-a",
-        Date.parse("2026-09-28T00:00:01Z"),
-      ),
-    ).toBe(false);
     expect(canResolveInboxApproval(item, reviewed, undefined, "workspace-a")).toBe(false);
     expect(canResolveInboxApproval(item, reviewed, reviewed, "workspace-b")).toBe(false);
+  });
+
+  it("allows the same pending record only before its expiry", () => {
+    const record = { ...reviewed, expiresAt: "2026-09-28T00:00:10Z" };
+    const expiresAt = Date.parse(record.expiresAt);
+    expect(canResolveInboxApproval(item, record, record, "workspace-a", expiresAt - 1)).toBe(true);
+    expect(canResolveInboxApproval(item, record, record, "workspace-a", expiresAt)).toBe(false);
+    expect(canResolveInboxApproval(item, record, record, "workspace-a", expiresAt + 1)).toBe(false);
   });
 
   it("blocks changed linkage and review evidence even when the approval ID is unchanged", () => {

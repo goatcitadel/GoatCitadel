@@ -70,6 +70,13 @@ describe("the request around a pasted document", () => {
     expect(detectSustainedCodingIntent(content)).toBe(true);
   });
 
+  it("keeps the task at the end of a long opening paragraph that points to a pasted document", () => {
+    const request = `Use the spec below. ${"Keep the public behavior consistent. ".repeat(50)}Fix parser.ts.`;
+    const content = `${request}\n\n${DOCUMENT}`;
+    expect(readOwnRequest(content)).toBe(request);
+    expect(detectSustainedCodingIntent(content)).toBe(true);
+  });
+
   it.each([
     ["a list under a heading", "## Next steps\n\n1. Fix parser.ts.\n2. Run the tests.", "Use the spec above."],
     ["a list with a lead-in", "The team still has to:\n\n- Fix parser.ts.\n- Run the tests.", "Use the spec above."],
