@@ -49,6 +49,7 @@ export const INTERRUPTED_BY_RESTART_MESSAGE =
 export interface ChatTurnInterruptionRecoveryDeps {
   storage: Pick<
     Storage,
+    | "agentNotes"
     | "agentProfiles"
     | "chatTurnTraces"
     | "chatToolRuns"

@@ -97,6 +97,8 @@ export {
   hardDeleteAgentProfile,
   duplicateAgentProfile,
   fetchAgentRuntimePreview,
+  deleteAgentNote,
+  fetchAgentNotes,
   fetchAgentRevisions,
   fetchAgentRevision,
   restoreAgentRevision,

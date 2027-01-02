@@ -295,6 +295,39 @@ describe("agent tool ceiling", () => {
       expect((await engineWith().evaluateAccess(request(tool, limits))).allowed, tool).toBe(true);
   });
 
+  it("opens memory tools only to the agent whose own notes they use, and never earlier chats", async () => {
+    const own = ceiling({ memory: "own", memoryOwner: "ada" });
+    const access = (tool: string, limits: AgentToolCeiling, memoryOwnerAgentId?: string) =>
+      engineWith().evaluateAccess(request(tool, limits, memoryOwnerAgentId ? { memoryOwnerAgentId } : {}));
+    for (const tool of ["memory.write", "memory.upsert", "memory.read", "memory.search"]) {
+      expect((await access(tool, own, "ada")).allowed, tool).toBe(true);
+      expect(await access(tool, own, "ben"), tool).toMatchObject(DENIED);
+      expect(await access(tool, own), tool).toMatchObject(DENIED);
+    }
+    for (const tool of ["session.search", "session.history"])
+      expect(await access(tool, own, "ada"), tool).toMatchObject(DENIED);
+    const readOnly = ceiling({ memory: "own", memoryOwner: "ada" }, { memory: "read_only" });
+    expect((await access("memory.search", readOnly, "ada")).allowed).toBe(true);
+    expect(await access("memory.write", readOnly, "ada")).toMatchObject(DENIED);
+    const worker = ceiling({ memory: "own", memoryOwner: "ada" }, { memory: "own", memoryOwner: "ben" });
+    for (const owner of ["ada", "ben"]) expect(await access("memory.search", worker, owner)).toMatchObject(DENIED);
+  });
+
+  it("does not reuse an approval given to another agent", async () => {
+    await withLedger(async (storage) => {
+      const engine = engineWith({ tools: { approvalMode: "approve_all" }, storage });
+      const as = (memoryOwnerAgentId: string) => request("time.now", undefined, { memoryOwnerAgentId });
+      const asked = await engine.invoke(as("ada"));
+      await storage.approvals.resolve(asked.approvalId!, { decision: "approve", resolvedBy: "operator" });
+      const reuse = (agentId: string) => ({
+        ...as(agentId),
+        consentContext: { source: "agent" as const, reason: `approval:${asked.approvalId}` },
+      });
+      expect(await engine.invoke(reuse("ben"))).not.toMatchObject({ outcome: "executed" });
+      expect(await engine.invoke(reuse("ada"))).toMatchObject({ outcome: "executed" });
+    });
+  }, 120_000);
+
   it("can't get memory back from another layer that allows the tool", async () => {
     const limits = ceiling({ memory: "off" }, { allow: ["memory.*"] });
     expect(await engineWith().evaluateAccess(request("memory.search", limits))).toMatchObject(DENIED);

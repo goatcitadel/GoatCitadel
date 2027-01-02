@@ -101,7 +101,8 @@ function governanceField(
 /** A damaged ceiling (for example null) must not read as "no ceiling". */
 function agentCeilingKey(request: Pick<Partial<ToolInvokeRequest>, "policyContext">): string {
   const ceiling: unknown = request.policyContext?.agentCeiling;
-  return ceiling === undefined ? "none" : `set:${stableStringify(ceiling)}`;
+  const owner = request.policyContext?.memoryOwnerAgentId ?? "";
+  return `${ceiling === undefined ? "none" : `set:${stableStringify(ceiling)}`}|${owner}`;
 }
 
 function stableStringify(value: unknown): string {

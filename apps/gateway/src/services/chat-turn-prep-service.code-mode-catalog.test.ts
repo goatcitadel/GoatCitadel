@@ -57,6 +57,7 @@ function createHost(readiness: CodeModeReadiness | "missing" | "throws") {
     storage: {
       chatSessionMeta: { get: vi.fn(() => meta), ensure: vi.fn(() => meta), patch: vi.fn() },
       chatAttachments: { listByIds: vi.fn(() => []) },
+      agentNotes: { hasUsedNotes: async () => false },
       chatSessionPrefs: { ensure: vi.fn(() => prefs), patch: vi.fn(() => prefs) },
       chatSessionProjects: { get: vi.fn(() => undefined) },
       chatFanoutInvocations: { listActive: vi.fn(() => []) },

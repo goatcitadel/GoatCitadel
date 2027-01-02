@@ -28,6 +28,7 @@ export function agentLimitsLayer(
     ...(tools?.alwaysAsk.length ? { alwaysAsk: tools.alwaysAsk } : {}),
     ...(skills?.mode === "only" ? { skills: skills.ids } : {}),
     ...(memory ? { memory } : {}),
+    ...(memory === "own" ? { memoryOwner: agent.agentId } : {}),
     ...(limits ? { run: limits } : {}),
   };
   return Object.keys(layer).length > 0 ? { source: `agent:${agent.agentId}@${agent.revision}`, ...layer } : undefined;
@@ -38,7 +39,7 @@ export function ceilingOf(limits: AgentToolCeilingLayer | undefined): AgentToolC
 }
 
 interface LimitedTurn {
-  featureAdmission?: { references: Pick<ChatTurnFeatureReferences, "agent" | "agentCeiling"> };
+  featureAdmission?: { references: Pick<ChatTurnFeatureReferences, "agent" | "agentCeiling" | "agentTest"> };
 }
 
 /**
@@ -62,6 +63,16 @@ export function withTurnAgentLimits<T extends ToolPolicyActorContext | undefined
   turn: LimitedTurn,
 ): T | ToolPolicyActorContext {
   return withCeiling(policyContext, turnAgentCeiling(policyContext, turn));
+}
+
+/**
+ * Names the agent whose own notes the turn may use, from the admitted turn only. It replaces any name the context came
+ * with, so a worker never gets its parent's. A test of an agent doesn't use its notes.
+ */
+export function withTurnNoteOwner(policyContext: ToolPolicyActorContext, turn: LimitedTurn): ToolPolicyActorContext {
+  const { memoryOwnerAgentId: _inherited, ...rest } = policyContext;
+  const { agent, agentTest } = turn.featureAdmission?.references ?? {};
+  return agent && !agentTest ? { ...rest, memoryOwnerAgentId: agent.agentId } : rest;
 }
 
 export function withCeiling<T extends ToolPolicyActorContext | undefined>(

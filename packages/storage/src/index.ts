@@ -135,6 +135,8 @@ import { MemoryContextRepository } from "./memory-context-repo.js";
 import { ContextManifestRepository } from "./context-manifest-repo.js";
 import { MemoryQmdRunRepository } from "./memory-qmd-run-repo.js";
 import { AgentActivityRepository } from "./agent-activity-repo.js";
+import { AgentNoteRepository } from "./agent-note-repo.js";
+export { assertNoteSize } from "./agent-note-repo.js";
 import { AgentTestRepository } from "./agent-test-repo.js";
 import { AgentProfileRepository } from "./agent-profile-repo.js";
 import { ImportedAgentCatalogRepository } from "./imported-agent-catalog-repo.js";
@@ -431,6 +433,7 @@ export class Storage {
   public readonly chatWorkClaims: ChatWorkClaimRepository;
   public readonly agentProfiles: AgentProfileRepository;
   public readonly agentActivity: AgentActivityRepository;
+  public readonly agentNotes: AgentNoteRepository;
   public readonly agentTests: AgentTestRepository;
   public readonly importedAgentCatalog: ImportedAgentCatalogRepository;
   public readonly mesh: MeshRepository;
@@ -640,6 +643,7 @@ export class Storage {
     this.chatWorkClaims = new ChatWorkClaimRepository(this.db);
     this.agentProfiles = new AgentProfileRepository(this.db);
     this.agentActivity = new AgentActivityRepository(this.db);
+    this.agentNotes = new AgentNoteRepository(this.db);
     this.agentTests = new AgentTestRepository(this.db);
     this.importedAgentCatalog = new ImportedAgentCatalogRepository(this.db);
     this.mesh = new MeshRepository(this.db);

@@ -1,6 +1,7 @@
 import { describe, expect, it } from "vitest";
 import {
   agentMemoryAccess,
+  agentNoteAccess,
   agentRunLimits,
   agentSkillAllowed,
   carryAgentToolCeiling,
@@ -105,6 +106,27 @@ describe("skill and memory limits", () => {
       read: false,
       write: false,
     });
+  });
+
+  it("gives own notes only to the agent every layer names", () => {
+    const own = (memoryOwner?: string) => ({ memory: "own", memoryOwner });
+    const both = { read: true, write: true };
+    const none = { read: false, write: false };
+    expect(agentMemoryAccess(layers(own("ada")))).toEqual(none);
+    expect(agentNoteAccess(layers(own("ada")), "ada")).toEqual(both);
+    expect(agentNoteAccess(layers(own("ada"), {}), "ada")).toEqual(both);
+    expect(agentNoteAccess(layers(own("ada"), { memory: "read_only" }), "ada")).toEqual({ read: true, write: false });
+    for (const [ceiling, agentId] of [
+      [layers(own("ada")), "ben"],
+      [layers(own("ada")), undefined],
+      [layers(own()), undefined],
+      [layers(own("ada"), own("ben")), "ben"],
+      [layers(own("ada"), { memory: "off" }), "ada"],
+      [layers({}), "ada"],
+      [undefined, "ada"],
+      [{ version: 2 }, "ada"],
+    ] as const)
+      expect(agentNoteAccess(ceiling, agentId)).toEqual(none);
   });
 
   it("allows everything without limits and nothing when they can't be read", () => {

@@ -74,8 +74,11 @@ const skillAccessSchema = z
     }
   });
 
-/** `read_only` saves nothing from the agent's messages. `off` doesn't read GoatCitadel's memory either. */
-export const AgentMemoryAccessSchema = z.enum(["read_only", "off"]);
+/**
+ * `read_only` saves nothing from the agent's messages. `off` doesn't read GoatCitadel's memory either. `own` is `off`
+ * for GoatCitadel's memory, and gives the agent notes that only it can read.
+ */
+export const AgentMemoryAccessSchema = z.enum(["read_only", "own", "off"]);
 
 /**
  * What an agent may use. Each part only narrows what the workspace, the chat and tool policy already allow, and a

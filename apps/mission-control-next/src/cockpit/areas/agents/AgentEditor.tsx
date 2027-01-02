@@ -199,7 +199,7 @@ export function AgentEditor({
             {section === "instructions" ? <InstructionsSection {...sectionProps} defaults={defaults} /> : null}
             {section === "model" ? <ModelSection {...sectionProps} /> : null}
             {section === "tools" ? <ToolsSection {...sectionProps} /> : null}
-            {section === "memory" ? <MemorySection {...sectionProps} /> : null}
+            {section === "memory" ? <MemorySection {...sectionProps} agent={agent} /> : null}
             {section === "limits" ? <LimitsSection {...sectionProps} /> : null}
             {draft.isDirty && !disabled && !stale ? (
               <div className="border-t border-line-subtle pt-4">

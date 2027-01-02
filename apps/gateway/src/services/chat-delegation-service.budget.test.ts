@@ -340,6 +340,7 @@ function createHarness(
       updateTaskSubagent: vi.fn(),
     },
     storage: {
+      agentNotes: { copyChatMarks: vi.fn(async () => undefined) },
       chatSessionPrefs: {
         ensure: vi.fn(() => prefs),
       },
@@ -869,6 +870,7 @@ describe("ChatDelegationService subagent budget enforcement", () => {
       expect.any(Object),
     );
     expect(deps.inheritDelegatedSessionToolGrants).not.toHaveBeenCalled();
+    expect(deps.storage.agentNotes.copyChatMarks).toHaveBeenCalledWith("sess-1", "delegate-session-1");
     expect(deps.extractAndPersistLearnedMemory).not.toHaveBeenCalled();
     expect(deps.scheduleChatMemoryContextPrewarm).not.toHaveBeenCalled();
     expect(deps.validateReadOnlyExplorerParent).toHaveBeenCalledWith({

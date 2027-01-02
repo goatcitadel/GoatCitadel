@@ -75,6 +75,7 @@ export class AgentProfileRepository {
   private readonly archiveStmt;
   private readonly restoreStmt;
   private readonly deleteStmt;
+  private readonly deleteNotesStmt;
   private readonly seedStmt;
   private readonly lockStmt;
   private readonly setRevisionStmt;
@@ -156,6 +157,7 @@ export class AgentProfileRepository {
     `);
 
     this.deleteStmt = db.prepare("DELETE FROM agent_profiles WHERE agent_id = ?");
+    this.deleteNotesStmt = db.prepare("DELETE FROM agent_notes WHERE agent_id = ?");
 
     this.seedStmt = db.prepare(`
       INSERT INTO agent_profiles (
@@ -466,7 +468,11 @@ export class AgentProfileRepository {
     if (current.isBuiltin) {
       throw new ConflictError({ code: "STATE_CONFLICT", message: "Built-in agents cannot be hard deleted" });
     }
-    this.deleteStmt.run(agentId);
+    // A later agent could get the same ID, and must not find this one's notes.
+    this.db.transaction("immediate", () => {
+      this.deleteStmt.run(agentId);
+      this.deleteNotesStmt.run(agentId);
+    });
     return true;
   }
 }

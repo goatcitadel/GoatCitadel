@@ -155,7 +155,7 @@ An agent's instructions become a separate system layer beside the personality la
 
 The first release offers **Inherit**, **Read only** and **Off**, enforced by both the session setting and tool denies.
 
-**Agent-only memory needs its own milestone.** Memory rows have no owner column, and a namespace is supplied by the caller, so it cannot act as a boundary. Real isolation needs an owner on items and learnings, plus filters in recall, vector search, session search, memory files and consolidation. The option stays out of the interface until those filters are tested.
+**Agent-only memory (Milestone 10).** Memory rows have no owner column, and a namespace is supplied by the caller, so it cannot act as a boundary. This design first proposed an owner on items and learnings, with filters in recall, vector search, session search, memory files and consolidation. Milestone 10 uses a separate `agent_notes` table instead. Every one of those readers would have needed the filter, and one missed filter would leak. None of them reads the new table, so a reader nobody thought of finds nothing. The plan is in `docs/superpowers/plans/2027-01-02-agent-notes.md`.
 
 ### 6.9 Delegation
 

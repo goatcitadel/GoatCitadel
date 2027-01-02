@@ -141,6 +141,7 @@ import {
   normalizeChatMessageSourceAuthority,
   type StoredChatMemorySource,
 } from "./chat-memory-capture-service.js";
+import { AgentNoteTools, type AgentNoteDependencies } from "./agent-note-tools.js";
 import { MemoryCorpusService } from "./memory-corpus-service.js";
 import { MemoryContextService } from "./memory-context-service.js";
 import type { TrustedUtilityModelUsageLineage } from "./utility-model-usage-attribution.js";
@@ -307,6 +308,7 @@ export interface MemoryLifecycleApprovalAuthorityHost {
 
 export interface MemoryLifecycleDependencies {
   readonly noteRepository?: Pick<AsyncStorage["memoryNotes"], "prepareWrite" | "write">;
+  readonly agentNotes?: AgentNoteDependencies["agentNotes"];
   validateQueuedLearningCandidate?(candidate: TraceMemoryCandidateRecord): Promise<boolean>;
   validateConsolidationCandidate?(candidate: TraceMemoryCandidateRecord): Promise<boolean>;
   readonly recallRepository?: Pick<AsyncStorage["memoryRecall"], "searchEligibleCorpus" | "getEligibleSources">;
@@ -364,6 +366,8 @@ export class MemoryLifecycleService {
 
   private readonly itemPagination: MemoryItemPaginationService;
   private readonly corpus: MemoryCorpusService;
+  /** Notes that only one agent can read. */
+  public readonly agentNotes: AgentNoteTools;
   private readonly chatCapture: ChatMemoryCaptureService;
   private readonly precompactionFlush?: MemoryPrecompactionFlushService;
 
@@ -383,7 +387,8 @@ export class MemoryLifecycleService {
   }
 
   public constructor(private readonly deps: MemoryLifecycleDependencies) {
-    this.corpus = new MemoryCorpusService(deps);
+    this.agentNotes = new AgentNoteTools(deps);
+    this.corpus = new MemoryCorpusService(deps, this.agentNotes);
     const readStoredMessage = async (messageId: string, sessionId: string) =>
       await this.deps.admin.gatewaySql
         .prepare("SELECT source_authority, role, content FROM chat_messages WHERE message_id = ? AND session_id = ?")

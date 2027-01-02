@@ -10,6 +10,7 @@ import type {
 import type { MemorySourceInput } from "@goatcitadel/memory-core";
 import { prepareMemoryToolWrite } from "@goatcitadel/policy-engine";
 import type { AsyncStorage, WriteMemoryNoteInput } from "@goatcitadel/storage";
+import { noteOwner, type AgentNoteTools } from "./agent-note-tools.js";
 import { MemoryWriteGateService } from "./memory-write-gate-service.js";
 
 interface MemoryCorpusDependencies {
@@ -32,7 +33,10 @@ interface MemoryCorpusDependencies {
 export class MemoryCorpusService {
   private readonly writeGate: MemoryWriteGateService;
 
-  public constructor(private readonly deps: MemoryCorpusDependencies) {
+  public constructor(
+    private readonly deps: MemoryCorpusDependencies,
+    private readonly ownNotes: AgentNoteTools,
+  ) {
     this.writeGate = deps.writeGate ?? new MemoryWriteGateService();
   }
 
@@ -150,7 +154,7 @@ export class MemoryCorpusService {
         message: "The canonical memory lifecycle write owner is unavailable for this session.",
       });
     const material = prepareMemoryToolWrite(request);
-    return this.deps.noteRepository.prepareWrite({
+    const target = {
       sessionId: request.sessionId,
       workspaceId: request.workspaceId,
       namespace: material.namespace,
@@ -161,17 +165,23 @@ export class MemoryCorpusService {
       ...(typeof request.args.expectedSourceHash === "string"
         ? { expectedSourceHash: request.args.expectedSourceHash }
         : {}),
-    });
+    };
+    const agentId = noteOwner(request, "write");
+    if (agentId) return this.ownNotes.prepareWrite(agentId, target, material.content);
+    await this.ownNotes.assertSharedSaveAllowed(request.sessionId);
+    return this.deps.noteRepository.prepareWrite(target);
   }
 
   public async writeMemoryTool(request: ToolInvokeRequest, input: Omit<WriteMemoryNoteInput, "binding" | "actorId">) {
     if (
       !request.memoryWriteBinding ||
+      request.memoryWriteBinding.agentNote ||
       !this.deps.noteRepository ||
       this.deps.isMemoryRecallEnabled?.() === false ||
       !(await this.deps.resolveLearnedMemoryPolicy(request.sessionId)).allowWrite
     )
       throw new ConflictError({ message: "The reviewed memory write is unavailable for this session." });
+    await this.ownNotes.assertSharedSaveAllowed(request.sessionId);
     const material = prepareMemoryToolWrite(request);
     if (
       input.namespace !== material.namespace ||
@@ -199,6 +209,8 @@ export class MemoryCorpusService {
         Number.isFinite(args.limit) ? Math.floor(Number(args.limit)) : request.toolName === "memory.read" ? 5 : 12,
       ),
     );
+    const agentId = noteOwner(request, "read");
+    if (agentId) return this.ownNotes.read(request, agentId, query, limit);
     const result = await this.searchEligibleCorpus({
       workspaceId: meta.workspaceId,
       sessionId: request.sessionId,

@@ -8,9 +8,13 @@ import { narrowMemoryMode } from "./agent-access-runtime.js";
 import { currentChatAgentCeiling } from "./agent-runtime-resolver.js";
 
 type AgentLimitStorage = Parameters<typeof currentChatAgentCeiling>[0];
-type MessageMemoryStorage = AgentLimitStorage & {
-  chatTurnTraces: { listMemoryModesByMessage(sessionId: string, messageId: string): Promise<ChatTurnMemoryMode[]> };
-};
+interface NoteChatStorage {
+  agentNotes: { hasUsedNotes(sessionId: string): Promise<boolean> };
+}
+type MessageMemoryStorage = AgentLimitStorage &
+  NoteChatStorage & {
+    chatTurnTraces: { listMemoryModesByMessage(sessionId: string, messageId: string): Promise<ChatTurnMemoryMode[]> };
+  };
 
 /**
  * Whether anything may be learned from a message. Each turn it belongs to decides. A message outside any turn, such as
@@ -21,6 +25,7 @@ export async function messageMaySaveMemory(
   sessionId: string,
   messageId: string,
 ): Promise<boolean> {
+  if (await storage.agentNotes.hasUsedNotes(sessionId)) return false;
   const modes = await storage.chatTurnTraces.listMemoryModesByMessage(sessionId, messageId);
   if (modes.length) return modes.every((memoryMode) => turnMaySaveMemory({ memoryMode }));
   try {
@@ -30,14 +35,27 @@ export async function messageMaySaveMemory(
   }
 }
 
+/**
+ * Nothing is learned from a turn in a chat where an agent used its own notes: any answer there can quote them, whoever
+ * gives it.
+ */
+export async function noteChatMemoryMode(
+  storage: NoteChatStorage,
+  sessionId: string,
+  mode: ChatTurnMemoryMode,
+): Promise<ChatTurnMemoryMode> {
+  return mode !== "off" && (await storage.agentNotes.hasUsedNotes(sessionId)) ? "read_only" : mode;
+}
+
 /** The memory mode to record for a turn that stopped before it recorded its own. Off when its agent can't be read. */
 export async function interruptedTurnMemoryMode(
-  storage: AgentLimitStorage,
+  storage: AgentLimitStorage & NoteChatStorage,
   sessionId: string,
   mode: ChatTurnMemoryMode,
 ): Promise<ChatTurnMemoryMode> {
   try {
-    return narrowMemoryMode(mode, await currentChatAgentCeiling(storage, sessionId));
+    const narrowed = narrowMemoryMode(mode, await currentChatAgentCeiling(storage, sessionId));
+    return await noteChatMemoryMode(storage, sessionId, narrowed);
   } catch {
     return "off";
   }

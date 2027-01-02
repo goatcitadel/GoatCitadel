@@ -114,7 +114,7 @@ A captured request can show which instructions reached the model. Quality depend
 
 - The **When to use** field helps a person select a role. The existing Chat routing rules supply suggestions. Editing that field does not train a router. A named request such as “Ask QA to check the coder's patch” can prompt for confirmation when **Ask before delegating** is enabled. Chat proposes explicitly named roles in order. Its inferred suggestions for an active turn are limited to three. Use the picker for a custom role. Aliases and search tags do not dispatch work.
 - The picker sends a role ID, agent ID and revision. The Gateway loads the active profile and rejects a stale selection. The worker receives only its own instructions. A new plan sees subsequent edits. Admitted work resumes from its immutable step snapshot, even after a profile edit. Older steps without a specialty remain unchanged.
-- Profile instructions guide behavior. Tool suggestions and the **Limits** field confer no permissions. The Gateway still owns tool policy, path access, cost limits and approvals. A profile can [limit](#limit-what-an-agent-may-use) tools, skills and memory, and can name [a model and run limits](#choose-an-agents-model-and-run-limits). It does not enable skills, create private memory or turn a review request into a technical write lock.
+- Profile instructions guide behavior. Tool suggestions and the **Limits** field confer no permissions. The Gateway still owns tool policy, path access, cost limits and approvals. A profile can [limit](#limit-what-an-agent-may-use) tools, skills and memory, and can name [a model and run limits](#choose-an-agents-model-and-run-limits). It does not enable skills or turn a review request into a technical write lock.
 - Unconfigured role labels, ordinary replies in a chat without an agent, read-only workspace exploration and automatic fan-out keep their respective execution paths. Composer presets and the workspace's imported catalog have separate controls.
 
 ## Use an agent in a chat
@@ -165,7 +165,7 @@ An agent can carry limits in `access`. Send it when you create an agent or chang
 | `tools.alwaysAsk` | Asks for approval each time, even where a grant or approval mode would skip it. The three project file tools can't ask, so deny them instead. |
 | `skills.mode` | `only` loads no skill outside `ids`. Use exact skill IDs. |
 | `skills.always` | Loads these skills for every message, when they fit and are switched on. |
-| `memory` | `read_only` saves nothing from the agent's messages. `off` doesn't read GoatCitadel's memory either. |
+| `memory` | `read_only` saves nothing from the agent's messages. `off` doesn't read GoatCitadel's memory either. `own` gives the agent [its own notes](#give-an-agent-its-own-notes) instead. |
 
 - A limit only removes access or asks for approval. Your settings, tool rules and approvals still apply.
 - Workers that the chat starts keep these limits and add those of their own agent.
@@ -177,11 +177,42 @@ An agent can carry limits in `access`. Send it when you create an agent or chang
 What the limits don't cover:
 
 - `memory` is about GoatCitadel's own memory. A file, shell or connected tool can still reach a memory file or another store, unless you block it too.
-- `off` also removes the tools that search earlier messages, including this chat's own.
+- `off` and `own` also remove the tools that search earlier messages, including this chat's own.
 - The skill list controls loading. It doesn't stop a file tool from reading a skill's folder.
 - Allowing `browser.errand`, `desktop.errand` or `mcp.invoke` allows whatever that tool can do.
 - A side chat starts without an agent, so it starts without these limits.
 - A chat's reply that uses a worker's answer is the chat's own message, so the chat's memory setting applies to it.
+
+## Give an agent its own notes
+
+In the agent's editor, open **Memory** and choose **Its own notes**, or send `"memory": "own"` in `access`. The agent then keeps notes that only it can read. It neither reads nor adds to the memory your other chats share, and nothing is learned from its messages.
+
+Ask the agent in Chat to remember something. Saving follows the same rules as shared memory: your message has to ask for it, approvals apply, and text that looks like a password or key is refused. The agent looks in its notes when it uses `memory.search` or `memory.read`.
+
+A note belongs to one agent, one workspace and one project. A note saved in a project is found only in that project, and one saved outside projects is found only outside them.
+
+The chat where an agent used its notes now contains them, so GoatCitadel treats that chat, its side chats, its copies and the chats of workers it starts differently:
+
+- Other chats can't find it when they search earlier conversations.
+- Nothing is learned from it, and no agent can save to shared memory from it, even after you choose another agent or none.
+- Another agent can't save its own notes from it.
+- **Save as skill** and `/learn` still work there, because you choose what to share. Read the draft first: a skill is for every agent.
+
+You can always read everything. **Memory** in the agent's editor lists its notes with the project, the chat and the date of each, and you can delete one there. Deleting a chat keeps the notes saved in it. Archiving an agent keeps its notes; deleting the agent deletes them.
+
+| Request | Result |
+| --- | --- |
+| `GET /api/v1/agents/:agentId/notes?workspaceId=&before=` | A page of the agent's notes in that workspace, newest first. Send `nextBefore` back as `before` for older ones. |
+| `DELETE /api/v1/agents/:agentId/notes/:noteId?workspaceId=` | Deletes one note. |
+
+Limits:
+
+- Only your own chats have them. An agent that works as a delegated worker, in a test, in a Code Mode run or in scheduled work has no notes there, and no shared memory either.
+- What the agent writes in a chat is part of that chat. You, and any agent you choose there later, can read it.
+- Files and knowledge documents the agent saves are not notes. Block those tools too if they should stay private.
+- Notes are found by their words, not by meaning.
+- A note can have up to 65,536 characters, and one search returns no more than that in all.
+- Exporting an agent leaves its notes out. A backup of GoatCitadel includes them.
 
 ## Choose an agent's model and run limits
 

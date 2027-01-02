@@ -17,6 +17,7 @@ import type {
   ImportedAgentCatalogStatePatchInput,
 } from "@goatcitadel/contracts";
 import type { AsyncStorage as Storage } from "@goatcitadel/storage";
+import { createAgentNoteRoutes } from "./agent-note-routes.js";
 import { previewAgentRuntime } from "./agent-runtime-resolver.js";
 import { checkAgentText, checkSpecialistInstructions } from "./agent-specialist-service.js";
 import { buildCatalogSpecialistSuggestion, importAgencyCatalog } from "./agency-agent-catalog-service.js";
@@ -27,12 +28,14 @@ export const agentsRouteMethods = [
   "activateImportedAgentCatalogEntryForSession",
   "archiveAgentProfile",
   "createAgentProfile",
+  "deleteAgentNote",
   "duplicateAgentProfile",
   "getAgent",
   "getAgentRevision",
   "getImportedAgentCatalogEntry",
   "hardDeleteAgentProfile",
   "importAgencyAgentCatalog",
+  "listAgentNotes",
   "listAgentRevisions",
   "listAgents",
   "listImportedAgentCatalog",
@@ -186,6 +189,7 @@ export function createAgentsRoutePort(deps: AgentsRoutePortDependencies): Agents
     getAgentRevision,
     getImportedAgentCatalogEntry: async (entryId: string): Promise<ImportedAgentCatalogRecord> =>
       deps.storage.importedAgentCatalog.get(entryId),
+    ...createAgentNoteRoutes(deps),
     hardDeleteAgentProfile: async (agentId: string): Promise<boolean> => {
       const deleted = await deps.storage.agentProfiles.hardDelete(agentId);
       if (deleted) {

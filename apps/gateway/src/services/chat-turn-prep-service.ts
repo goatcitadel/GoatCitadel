@@ -1,4 +1,5 @@
 import { chatMemorySetting, narrowMemoryMode, turnAgentCeiling } from "./agent-access-runtime.js";
+import { noteChatMemoryMode } from "./memory-turn-limits.js";
 import { isLocalQwenModel, isPlainLocalQuestion } from "./local-chat-prompt.js";
 import { sourcePasteTokens } from "./chat-source-blocks.js";
 import { buildUserMessagePrompt } from "./chat-turn-user-message.js";
@@ -189,6 +190,7 @@ type ChatTurnPrepStorage = LocalDelegationAuthorityStorage &
   ExplicitContextInheritanceStorage &
   Pick<
     Storage,
+    | "agentNotes"
     | "agentProfiles"
     | "chatAttachments"
     | "chatSessionMeta"
@@ -1137,7 +1139,14 @@ export async function prepareAgentChatTurn(
     normalized = { ...normalized, memoryMode: "off" };
   }
   // Only this turn's copy. The chat keeps its own setting for when it uses another agent.
-  normalized = { ...normalized, memoryMode: narrowMemoryMode(normalized.memoryMode, agentCeiling) };
+  normalized = {
+    ...normalized,
+    memoryMode: await noteChatMemoryMode(
+      host.storage,
+      sessionId,
+      narrowMemoryMode(normalized.memoryMode, agentCeiling),
+    ),
+  };
   const memoryReadable = agentMemoryAccess(agentCeiling).read;
   if (!memoryReadable) prefs.memoryMode = "off";
   const effectiveProviderId =

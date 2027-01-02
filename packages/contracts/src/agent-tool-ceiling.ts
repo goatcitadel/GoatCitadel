@@ -14,6 +14,8 @@ export interface AgentToolCeilingLayer {
   /** Only these skill IDs. Absent inherits every skill the workspace allows. */
   skills?: string[];
   memory?: AgentMemoryAccess;
+  /** The agent whose notes `own` means. Without it, `own` allows no memory. */
+  memoryOwner?: string;
   /** Limits on the cost, minutes and tool calls of one run. */
   run?: AgentRunLimits;
   /** Refuse a tool that would need an approval, because nobody is there to answer. */
@@ -39,6 +41,7 @@ export const AgentToolCeilingLayerSchema = z.strictObject({
   alwaysAsk: patternsSchema.optional(),
   skills: patternsSchema.optional(),
   memory: AgentMemoryAccessSchema.optional(),
+  memoryOwner: z.string().trim().min(1).max(256).optional(),
   run: AgentRunLimitsSchema.optional(),
   approvals: z.literal("refuse").optional(),
 });
@@ -77,13 +80,27 @@ export function agentSkillAllowed(ceiling: unknown, skillId: string): boolean {
   return readAgentToolCeiling(ceiling)?.layers.every((layer) => layer.skills?.includes(skillId) ?? true) ?? false;
 }
 
-/** The narrowest memory use across the layers. Limits that can't be read allow none. */
+/** The narrowest use of GoatCitadel's shared memory across the layers. Limits that can't be read allow none. */
 export function agentMemoryAccess(ceiling: unknown): { read: boolean; write: boolean } {
   if (ceiling === undefined) return { read: true, write: true };
   const layers = readAgentToolCeiling(ceiling)?.layers;
   return {
-    read: layers?.every((layer) => layer.memory !== "off") ?? false,
+    read: layers?.every(({ memory }) => memory === undefined || memory === "read_only") ?? false,
     write: layers?.every((layer) => layer.memory === undefined) ?? false,
+  };
+}
+
+/**
+ * Whether the agent answering now may use its own notes. `agentId` must come from the admitted turn. Every layer has to
+ * allow it, so a worker never reaches the notes of the agent that gave it the work.
+ */
+export function agentNoteAccess(ceiling: unknown, agentId: string | undefined): { read: boolean; write: boolean } {
+  const layers = readAgentToolCeiling(ceiling)?.layers ?? [];
+  const isOwn = ({ memory, memoryOwner }: AgentToolCeilingLayer) => memory === "own" && memoryOwner === agentId;
+  if (!agentId || !layers.some(isOwn)) return { read: false, write: false };
+  return {
+    read: layers.every((layer) => isOwn(layer) || layer.memory === undefined || layer.memory === "read_only"),
+    write: layers.every((layer) => isOwn(layer) || layer.memory === undefined),
   };
 }
 

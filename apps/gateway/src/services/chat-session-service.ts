@@ -386,6 +386,7 @@ export async function forkChatSessionFromTurn(
       } = sourcePrefs;
       await deps.storage.chatSessionPrefs.patch(created.sessionId, prefs, createdAt);
     }
+    await deps.storage.agentNotes.copyChatMarks(sessionId, created.sessionId);
     const sourceProject = await deps.storage.chatSessionProjects.get(sessionId);
     if (sourceProject) {
       await deps.storage.chatSessionProjects.assign(created.sessionId, sourceProject.projectId, createdAt);

@@ -248,6 +248,7 @@ export interface ToolExecutorRuntimeHooks extends ChatWorkHooks {
   searchMemory?: (request: ToolInvokeRequest) => Promise<Record<string, unknown>>;
   prepareMemoryWrite?: (request: ToolInvokeRequest) => Promise<NonNullable<ToolInvokeRequest["memoryWriteBinding"]>>;
   writeMemory?: import("./tool-executor/knowledge-executor.js").KnowledgeExecutorDeps["writeMemory"];
+  writeAgentNote?: import("./tool-executor/knowledge-executor.js").KnowledgeExecutorDeps["writeAgentNote"];
   assertBrowserSessionAccess?: (check: BrowserSessionAccessCheck) => void | Promise<void>;
   /** Resolve protected official-search credentials at execution time, before environment fallback. */
   resolveCredential?: ResolveOfficialSearchCredential;
@@ -443,6 +444,7 @@ const executeKnowledgeFamily = (
   executeKnowledgeTool(request, config, storage, {
     ...(runtimeHooks.searchMemory ? { searchMemory: runtimeHooks.searchMemory } : {}),
     ...(runtimeHooks.writeMemory ? { writeMemory: runtimeHooks.writeMemory } : {}),
+    ...(runtimeHooks.writeAgentNote ? { writeAgentNote: runtimeHooks.writeAgentNote } : {}),
     ...(runtimeHooks.acquireLocalEmbeddingLease
       ? { acquireLocalEmbeddingLease: runtimeHooks.acquireLocalEmbeddingLease }
       : {}),

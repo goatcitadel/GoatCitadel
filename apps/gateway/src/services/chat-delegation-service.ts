@@ -377,6 +377,7 @@ export interface ChatDelegationServiceHost {
   assertChatDelegationAllowed?(sessionId: string, parentRunId?: string): Promise<void>;
   cleanupChildResources?(input: { stepId: string; childSessionId: string; childTurnId: string }): Promise<void>;
   storage: {
+    agentNotes: { copyChatMarks(fromSessionId: string, toSessionId: string): Promise<void> };
     agentProfiles?: SpecialistProfileReader & AgentProfileReader & AgentRevisionReader;
     chatFanoutInvocations?: {
       get(invocationId: string): Promise<ChatFanoutInvocationRecord>;
@@ -1896,6 +1897,8 @@ export class ChatDelegationService {
           await deps.inheritDelegatedSessionToolGrants(sessionId, agentSessionId);
         }
         if (explorerProfile && !persistedResumeStep) {
+          // Other workers get these marks with their parent's grants.
+          await deps.storage.agentNotes.copyChatMarks(sessionId, agentSessionId);
           await deps.configureReadOnlyExplorerSession?.(agentSessionId, READ_ONLY_EXPLORER_DENIED_TOOLS);
         }
         const worker = await readWorkerAccess(agentProfiles, await stepRepository.findAgent(step.stepId));

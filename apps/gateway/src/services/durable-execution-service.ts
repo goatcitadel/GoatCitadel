@@ -130,6 +130,7 @@ type DurableExecutionStorage = chatTurnDispatchService.ChatTurnDispatchHost["sto
     Storage,
     | "approvals"
     | "audit"
+    | "agentNotes"
     | "agentProfiles"
     | "chatMessages"
     | "chatDelegationRuns"

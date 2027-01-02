@@ -288,6 +288,7 @@ describe("executeTool", () => {
       includeHidden: false,
       limit: 10,
       contextRadius: 0,
+      withoutAgentNotesFor: "sess-search",
     });
     expect(result).toMatchObject({ scope: "all", query: "anything", hits: [] });
   });
@@ -312,6 +313,7 @@ describe("executeTool", () => {
     ]);
     const searchStorage = {
       chatMessages: { searchMessages },
+      agentNotes: { hasUsedNotes: vi.fn(() => false) },
       sessions: { getBySessionId: vi.fn(() => ({ kind: "dm" })) },
       chatSessionMeta: {
         get: vi.fn((sessionId: string) =>
