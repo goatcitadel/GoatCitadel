@@ -335,6 +335,8 @@ function shouldEnforceMutationIdempotency(request: FastifyRequest): boolean {
   const path = getNormalizedRoutePath(request);
   // Template search is read-only. POST keeps drafts out of URLs. Never persist a fingerprint of the input.
   if (request.method === "POST" && path === "/api/v1/prompt-packs/templates/search") return false;
+  // Checking an agent file saves nothing either, and the file is the operator's own text.
+  if (request.method === "POST" && path === "/api/v1/agents/import/review") return false;
   return path.startsWith("/api/v1/") && path !== GATEWAY_EVENTS_PATH && !isGenericChannelInboundPath(path);
 }
 
@@ -496,6 +498,10 @@ function hashMutationPayload(request: FastifyRequest): string {
         : "citadel_vault_redacted_v1",
       path: request.url.split("?", 1)[0] || request.url,
     });
+  }
+  if (routePath === "/api/v1/agents/draft") {
+    // The description is private, and a short one could be guessed from its fingerprint.
+    return hashCanonicalPayload({ kind: "agent_draft_redacted_v1", path: routePath });
   }
   if (SECRET_SENSITIVE_CREDENTIAL_ROUTES.has(routePath)) {
     return hashCanonicalPayload({

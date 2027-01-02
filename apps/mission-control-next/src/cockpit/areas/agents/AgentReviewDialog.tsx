@@ -86,7 +86,11 @@ export function AgentReviewDialog({
       }
     }
   }
-  const create = () => createAgentProfile(createFromSettings(suggestedRoleId(draft.roleId || draft.name), after));
+  const create = () =>
+    createAgentProfile({
+      ...createFromSettings(suggestedRoleId(draft.roleId || draft.name), after),
+      ...(draft.imported ? { imported: true } : {}),
+    });
   async function update(reviewed: AgentProfileRecord, saved: NonNullable<typeof before>) {
     const fresh = await fetchAgent(reviewed.agentId);
     if (fresh.updatedAt !== reviewed.updatedAt) throw new ChangedMeanwhile();

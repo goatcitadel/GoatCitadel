@@ -39,6 +39,7 @@ const SOURCES: Readonly<Record<AgentRevisionSource, string>> = {
   edited: "Edited",
   restored: "Restored",
   duplicated: "Copied from another agent",
+  imported: "Imported from a file",
 };
 const FIELDS: Readonly<Record<AgentConfigField, string>> = {
   name: "name",

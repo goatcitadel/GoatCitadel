@@ -1,5 +1,5 @@
 import { useState } from "react";
-import { Check, History, Play } from "lucide-react";
+import { Check, Download, History, Play } from "lucide-react";
 import { useQueryClient } from "@tanstack/react-query";
 import type { AgentProfileRecord } from "@goatcitadel/contracts";
 import { getGatewayApiBaseUrl } from "@goatcitadel/mission-control-shared/api/client-core";
@@ -36,6 +36,7 @@ import { IdentitySection } from "./IdentitySection";
 import { InstructionsSection } from "./InstructionsSection";
 import { LimitsSection, MemorySection } from "./MemoryAndLimitsSections";
 import { ModelSection } from "./ModelSection";
+import { ExportAgentDialog } from "./templates/ExportAgentDialog";
 import { draftCandidate, savedCandidate, useTestSetup, withCandidate } from "./testing/test-setup";
 import { ToolsSection } from "./ToolsSection";
 
@@ -65,6 +66,7 @@ export function AgentEditor({
   const [section, setSection] = useState<AgentSectionId>("identity");
   const [asked, setAsked] = useState(false);
   const [reviewing, setReviewing] = useState(false);
+  const [exporting, setExporting] = useState(false);
   const [savedVersion, setSavedVersion] = useState<number>();
   useCockpitTitleDetail(agent?.name ?? "New agent");
 
@@ -118,7 +120,14 @@ export function AgentEditor({
         actions={
           <>
             {agent ? (
-              <HeaderAction icon={History} label="History" onClick={() => navigate(agentHistoryHref(agent.agentId))} />
+              <>
+                <HeaderAction icon={Download} label="Export" onClick={() => setExporting(true)} />
+                <HeaderAction
+                  icon={History}
+                  label="History"
+                  onClick={() => navigate(agentHistoryHref(agent.agentId))}
+                />
+              </>
             ) : null}
             {agent?.lifecycleStatus === "archived" ? null : (
               <HeaderAction
@@ -207,6 +216,9 @@ export function AgentEditor({
           ) : null}
         </div>
       </div>
+      {agent && exporting ? (
+        <ExportAgentDialog agent={agent} unsaved={changed.size > 0} onClose={() => setExporting(false)} />
+      ) : null}
       <AgentReviewDialog
         agent={agent}
         draft={draft.value}

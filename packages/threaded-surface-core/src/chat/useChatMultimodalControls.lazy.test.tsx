@@ -1,6 +1,6 @@
 import React, { useState } from "react";
 import { act, create, type ReactTestRenderer } from "react-test-renderer";
-import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
+import { afterEach, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
 import type { ChatAttachmentRecord } from "@goatcitadel/contracts";
 
 (globalThis as typeof globalThis & { IS_REACT_ACT_ENVIRONMENT?: boolean }).IS_REACT_ACT_ENVIRONMENT = true;
@@ -231,6 +231,10 @@ describe("live voice first-use implementation", () => {
   let reject!: (error: Error) => void;
   let requested = false;
   let importRequested: Promise<void>;
+  // The first load reads the whole contracts library, which can take longer than one test may.
+  beforeAll(async () => {
+    await import("./multimodal-realtime-voice.js");
+  }, 60_000);
   beforeEach(async () => {
     latest = null;
     localStorageState = new Map([["goatcitadel.chat.speak-replies.enabled", "true"]]);
@@ -287,13 +291,16 @@ describe("live voice first-use implementation", () => {
       release = resolve;
       reject = no;
     });
-    vi.doMock("./multimodal-live-voice-start.js", async () => {
+    const controlsModule = await import("./useChatMultimodalControls");
+    ({ useChatMultimodalControls } = controlsModule);
+    // Hold the load at the app's own loader, so that no test waits on how the test runner mocks a module.
+    const loadRealtime = controlsModule.multimodalCodeLoaders.realtime;
+    vi.spyOn(controlsModule.multimodalCodeLoaders, "realtime").mockImplementation(async () => {
       requested = true;
       notifyRequested();
       await gate;
-      return vi.importActual("./multimodal-live-voice-start.js");
+      return loadRealtime();
     });
-    ({ useChatMultimodalControls } = await import("./useChatMultimodalControls"));
   });
   afterEach(async () => {
     try {
@@ -302,7 +309,6 @@ describe("live voice first-use implementation", () => {
     } finally {
       renderer = undefined;
       vi.unstubAllGlobals();
-      vi.doUnmock("./multimodal-live-voice-start.js");
       vi.resetModules();
     }
   });

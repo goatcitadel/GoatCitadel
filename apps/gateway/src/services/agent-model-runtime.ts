@@ -1,6 +1,7 @@
 import {
   AgentModelSchema,
   ConflictError,
+  isGoatError,
   type AgentModel,
   type ChatSessionPrefsPatch,
   type ChatSessionPrefsRecord,
@@ -200,6 +201,12 @@ export function describeAgentModelProblems(llm: ModelReader, agent: AgentModel):
     }
   }
   return problems;
+}
+
+/** What a failed model call says to do, if it does. A refusal by a Ward arrives wrapped. */
+export function readModelRefusal(error: unknown): Error | undefined {
+  const refusal = error instanceof Error && isGoatError(error.cause) ? error.cause : error;
+  return isGoatError(refusal) ? refusal : undefined;
 }
 
 function assertProviderReady(llm: ModelReader, agent: AgentModel, whose = "This agent's"): void {

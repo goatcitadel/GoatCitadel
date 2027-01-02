@@ -14,6 +14,7 @@ export interface AgentActions {
   onActivity: (agent: AgentProfileRecord) => void;
   onTest: (agent: AgentProfileRecord) => void;
   onDuplicate: (agent: AgentProfileRecord) => void;
+  onExport: (agent: AgentProfileRecord) => void;
   onArchive: (agent: AgentProfileRecord) => void;
 }
 
@@ -107,6 +108,7 @@ function AgentMenu({
   onHistory,
   onActivity,
   onDuplicate,
+  onExport,
   onArchive,
 }: AgentActions & { agent: AgentProfileRecord; busy: boolean }) {
   return (
@@ -124,6 +126,7 @@ function AgentMenu({
         <MenuItem onSelect={() => onDuplicate(agent)}>Duplicate</MenuItem>
         <MenuItem onSelect={() => onActivity(agent)}>Activity</MenuItem>
         <MenuItem onSelect={() => onHistory(agent)}>History</MenuItem>
+        <MenuItem onSelect={() => onExport(agent)}>Export</MenuItem>
         <MenuItem disabled={busy} onSelect={() => onArchive(agent)}>
           {agent.lifecycleStatus === "archived" ? "Restore" : "Archive"}
         </MenuItem>

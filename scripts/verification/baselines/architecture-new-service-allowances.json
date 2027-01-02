@@ -3983,12 +3983,20 @@
       "maxDependencyMemberAccesses": 6
     },
     {
+      "path": "apps/gateway/src/services/agent-sharing-service.ts",
+      "planStep": "C0",
+      "reason": "One owner for agents that leave as a file, come in from one, or start as a model's draft. It saves none of them.",
+      "evidence": "agent-sharing.integration.test.ts covers round trips, hostile files, secrets, Wards and drafts on a running Gateway.",
+      "maxHostCallbacks": 2,
+      "maxDependencyMemberAccesses": 2
+    },
+    {
       "path": "apps/gateway/src/services/agent-test-composition.ts",
       "planStep": "C0",
-      "reason": "Connects agent tests to Chat's own hidden chats, turns and settings, so a test uses the same runtime as Chat, and connects agent activity to its records.",
-      "evidence": "agent-testing.integration.test.ts covers the running Gateway at every level.",
+      "reason": "Connects agent tests to Chat's own hidden chats, turns and settings, so a test uses the same runtime as Chat. Also connects agent activity to its records, and agent files and drafts to saved agents, the capability catalog and the model path.",
+      "evidence": "agent-testing.integration.test.ts and agent-sharing.integration.test.ts cover the running Gateway.",
       "maxHostCallbacks": 0,
-      "maxDependencyMemberAccesses": 10
+      "maxDependencyMemberAccesses": 12
     },
     {
       "path": "apps/gateway/src/services/agent-test-service.ts",
