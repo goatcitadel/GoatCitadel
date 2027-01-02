@@ -39,7 +39,7 @@ beforeEach(async () => {
 const refusal = "This agent's model can't run.";
 const refuse = () =>
   api.updateChatSessionPrefs.mockRejectedValue(
-    new ApiRequestError(refusal, 409, { error: refusal, code: "STATE_CONFLICT" }),
+    new ApiRequestError(refusal, { kind: "http", method: "PATCH", path: "/prefs", status: 409 }),
   );
 
 it("gives the Gateway's reason when it refuses a choice and nothing else changed", async () => {

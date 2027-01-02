@@ -117,10 +117,18 @@ A captured request can show which instructions reached the model. Quality depend
 
 ## Use an agent in a chat
 
-A chat can use one saved agent. The model then gets the agent's name, title, summary and instructions with every message, beside the workspace guidance and the default personality. There is no picker for this yet. Read the chat's current `revision` with `GET /api/v1/chat/sessions/:sessionId/prefs`, then send:
+A chat can use one saved agent. The model then gets the agent's name, title, summary and instructions with every message, beside the workspace guidance and the default personality.
+
+Open **+** beside the draft box, or **Options** on a phone, and choose **Choose an agent**. The agent shows beside the model, or above the draft box on a phone; select it to change it. Your next message uses it. A reply in progress keeps the agent it started with. The conversation says where the agent changed. A conversation with someone in a messaging app can't use an agent.
+
+To list a project's best agents first, open the project, choose **Edit project** and add them under **Preferred agents**. That only changes the order. Nobody starts work from it.
+
+A skill's or tool group's panel in **Capabilities** names the agents whose own settings name that skill or limit that group.
 
 | Request | Result |
 | --- | --- |
+| `GET /api/v1/chat/sessions/:sessionId/prefs` | The chat's settings, with the `revision` the next request needs. |
+| `POST /api/v1/chat/projects` or `PATCH /api/v1/chat/projects/:projectId` with `preferredAgentIds` | The project's preferred agents, in order. An empty list clears them. |
 | `PATCH /api/v1/chat/sessions/:sessionId/prefs` with `agentId` and `expectedRevision` | The chat uses that agent from its next message. Send `null` to stop using one. |
 | `GET /api/v1/agents/:agentId/effective` | The exact text a chat would send now, the version it comes from, and which saved settings aren't used and why. |
 
