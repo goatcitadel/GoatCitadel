@@ -270,6 +270,65 @@ describe("DurableRunService general Chat post-commit integration", () => {
     expect(harness.storage.sessionMutationAdmissions.require(String(parent.payload.admissionId)).status).toBe("active");
   });
 
+  it.each(["progress", "stalled", "capped"] as const)(
+    "keeps terminal delivery bounded while the post-commit queue is %s",
+    async (scenario) => {
+      const { storage } = createStorageHarness();
+      const parent = seedParent(storage, "generation-stream-" + scenario, "completed", true);
+      const service = createService(storage, async (_run, progress) => {
+        await reconcileGeneralEffects(progress);
+        return { status: "enqueued" };
+      });
+      service.stopWorker();
+      expect(await service.reconcileGeneralChatPostCommit(parent.runId)).toBe(false);
+      const children = listPostCommitChildren(storage);
+      expect(children).toHaveLength(3);
+      const admission = () => storage.sessionMutationAdmissions.require(String(parent.payload.admissionId));
+      vi.useFakeTimers();
+      try {
+        const pending = service.awaitTerminalChatAdmissionRelease({
+          runId: parent.runId,
+          sessionId: "session-post-commit",
+          turnId: "turn-post-commit",
+          timeoutMs: 30_000,
+          progressGraceMs: 30_000,
+        });
+        const delivered = vi.fn();
+        void pending.then(delivered);
+        await vi.advanceTimersByTimeAsync(12_000);
+        if (scenario !== "stalled") settlePostCommitChild(storage, children[0]!, "completed");
+        await vi.advanceTimersByTimeAsync(13_000);
+        if (scenario === "progress") settlePostCommitChild(storage, children[1]!, "completed");
+        await vi.advanceTimersByTimeAsync(5_000);
+        expect(admission().status).toBe("active");
+        if (scenario === "stalled") {
+          expect(delivered).toHaveBeenCalledWith(
+            expect.objectContaining({ recoveryOutcome: "reconciliation_pending" }),
+          );
+          return;
+        }
+        expect(delivered).not.toHaveBeenCalled();
+        await vi.advanceTimersByTimeAsync(10_300);
+        settlePostCommitChild(storage, children[scenario === "progress" ? 2 : 1]!, "completed");
+        await vi.advanceTimersByTimeAsync(1_200);
+        if (scenario === "progress") {
+          expect(delivered).toHaveBeenCalledWith(expect.objectContaining({ recoveryOutcome: "released" }));
+          expect(admission().status).toBe("completed");
+        } else {
+          await vi.advanceTimersByTimeAsync(18_499);
+          expect(delivered).not.toHaveBeenCalled();
+          await vi.advanceTimersByTimeAsync(1);
+          expect(delivered).toHaveBeenCalledWith(
+            expect.objectContaining({ recoveryOutcome: "reconciliation_pending" }),
+          );
+          expect(admission().status).toBe("active");
+        }
+      } finally {
+        vi.useRealTimers();
+      }
+    },
+  );
+
   it.each(["frozen_disabled", "disabled_before_dispatch", "blocked_at_counter"] as const)(
     "releases the completed parent after %s post-commit stages and admits the next turn after restart",
     async (scenario) => {

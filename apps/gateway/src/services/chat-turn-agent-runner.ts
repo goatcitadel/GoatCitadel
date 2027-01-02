@@ -1,5 +1,6 @@
 import { turnAgentCeiling, withTurnAgentLimits } from "./agent-access-runtime.js";
-import { readLlamaTimings } from "./local-chat-prompt.js";
+import { captureLocalChatPrefix, readLlamaTimings } from "./local-chat-prompt.js";
+import { localCodeContract, verifyLocalCode } from "./local-code-check.js";
 import { applyDelegatedSpecialist } from "./agent-specialist-service.js";
 import { localRecallForPass } from "./local-chat-recall.js";
 import { createChatWorkspaceDesignBrandResolver } from "./chat-turn-feature-runtime.js";
@@ -461,6 +462,7 @@ import {
   buildPromptContextBudgetReceipt,
   buildModelVisibleContextBudget,
   estimateFirstProviderRequestInputTokens,
+  estimateLocalChatInput,
   shouldCapturePromptContextBudgetReceipt,
 } from "./chat-agent-prompt-budget-receipt.js";
 import { markOpenEndedReply, OPEN_ENDED_ANSWER_ROOM_TOKENS } from "./chat-open-ended-reply.js";
@@ -494,6 +496,7 @@ import {
 } from "./runtime-configuration-approval-binding.js";
 import {
   classifyProviderFailure,
+  isAuthoritativeChatDispatchError,
   getRemainingChatCompletionBudgetMs,
   hasChatCompletionSecondaryAttemptBudget,
   readChatCompletionFailureContext,
@@ -1317,6 +1320,7 @@ export interface ChatTurnAgentRunnerDeps {
     input: ChatTurnAgentRunnerInput,
   ) => Promise<{ prompts: ChatUserInputPromptRecord[]; replies: ChatOptionalUserInputReplyRecord[] }>;
   getModelContextWindow?: (providerId: string, model: string) => number | undefined;
+  isLoopbackLlamaChat?: () => boolean;
   attachedContextToolsV1Enabled?: () => Promise<boolean>;
   /**
    * R3-8 `agent.fanout` kill switch (`subagentFanoutV1Disabled`). Read live
@@ -2199,11 +2203,12 @@ export class ChatTurnAgentRunner {
       : wrapperAbortController.signal;
     const stream = await this.runStreamInternal({ ...input, signal: innerSignal });
     const heartbeatMs = normalizeToolActivityHeartbeatMs(this.deps.toolActivityHeartbeatMs);
+    const listTurnToolRuns = () => this.deps.storage.chatToolRuns.listByTurn(input.turnId);
     const preexistingStartedToolRunIds = new Set(
-      (await this.deps.storage.chatToolRuns.listByTurn(input.turnId))
-        .filter((toolRun) => toolRun.status === "started")
-        .map((toolRun) => toolRun.toolRunId),
+      (await listTurnToolRuns()).filter((toolRun) => toolRun.status === "started").map((toolRun) => toolRun.toolRunId),
     );
+    const isActiveOwnedToolRun = (toolRun: ChatToolRunRecord) =>
+      toolRun.status === "started" && !preexistingStartedToolRunIds.has(toolRun.toolRunId);
     const announcedToolRunIds = new Set<string>();
     const activitySequences = new Map<string, number>();
     let pendingStep: ChatStreamPendingStep<ChatStreamChunkDraft> | undefined;
@@ -2215,9 +2220,7 @@ export class ChatTurnAgentRunner {
         const outcome = await pendingStep.wait(probeImmediately ? 0 : heartbeatMs, input.signal);
         if (outcome.kind === "tick") {
           probeImmediately = false;
-          const activeToolRuns = (await this.deps.storage.chatToolRuns.listByTurn(input.turnId)).filter(
-            (toolRun) => toolRun.status === "started" && !preexistingStartedToolRunIds.has(toolRun.toolRunId),
-          );
+          const activeToolRuns = (await listTurnToolRuns()).filter(isActiveOwnedToolRun);
           const activityAtMs = Date.now();
           for (const toolRun of activeToolRuns) {
             if (!announcedToolRunIds.has(toolRun.toolRunId)) {
@@ -2268,9 +2271,7 @@ export class ChatTurnAgentRunner {
       // the inner return here would also strand the wrapper and its consumer.
       // When there is no pending step, await cleanup so canonical accounting
       // faults from provider-stream return cannot be silently discarded.
-      const hasActiveOwnedToolRun = (await this.deps.storage.chatToolRuns.listByTurn(input.turnId)).some(
-        (toolRun) => toolRun.status === "started" && !preexistingStartedToolRunIds.has(toolRun.toolRunId),
-      );
+      const hasActiveOwnedToolRun = (await listTurnToolRuns()).some(isActiveOwnedToolRun);
       wrapperAbortController.abort(createAbortError("Chat stream consumer closed"));
       const cleanup = stream.return(undefined);
       if (!pendingStep) {
@@ -2491,6 +2492,8 @@ export class ChatTurnAgentRunner {
       model: input.model,
       executionProfile,
       readContextWindowTokens: () => this.readModelContextWindow(input.providerId, input.model),
+      readLocalPrefillTokens: () =>
+        this.isLoopbackLlamaChat() ? estimateLocalChatInput({ messages: input.historyMessages }) : undefined,
       singleWindow:
         Boolean(input.serverOnlyPosture) ||
         Boolean(input.parentDelegationStepId) ||
@@ -3170,6 +3173,7 @@ export class ChatTurnAgentRunner {
     let completionLatencyMs = 0;
     let completionLatencyObserved = false;
     let providerCallCount = 0;
+    let codeVerification: NonNullable<ChatTurnTraceRecord["completion"]>["codeVerification"];
     let localInference: ReturnType<typeof readLlamaTimings>;
     let providerStarted: number | undefined;
     let firstTextMs: number | undefined;
@@ -3502,15 +3506,19 @@ export class ChatTurnAgentRunner {
     const completeWithoutTools = async (
       messages: ChatCompletionRequest["messages"],
       logicalCall: string,
+      localReview?: { target: { providerId: string; model: string }; reasoning?: ChatCompletionRequest["reasoning"] },
     ): Promise<ChatCompletionResponse> => {
       const request = await this.bindExplicitContextRequest(
         input,
-        sizeReply(
+        (localReview ? markChatVisibleAnswerCap : sizeReply)(
           markChatProviderFallbackRequired({
             providerId: routingState.effectiveProviderId ?? input.providerId,
             model: routingState.effectiveModel ?? assistantModel ?? input.model,
             messages,
-            max_tokens: executionBudget.maxTokens,
+            ...(localReview ? { requiredRuntimeTarget: localReview.target, reasoning: localReview.reasoning } : {}),
+            max_tokens: localReview
+              ? Math.min(executionBudget.maxTokens ?? OPEN_ENDED_ANSWER_ROOM_TOKENS, OPEN_ENDED_ANSWER_ROOM_TOKENS)
+              : executionBudget.maxTokens,
             stream: false,
             signal: input.signal,
             timeoutMs: Math.min(
@@ -5292,7 +5300,28 @@ export class ChatTurnAgentRunner {
           // An answer about listings is checked as a whole, since an amount can
           // span two chunks, so none of it streams.
           const foundNoChat = freshChatRecall && hasOnlyEmptyPriorChatSearches(toolRuns);
-          const holdProse = foundNoChat || !!listingFindings();
+          // A private draft must never stream into a durable Chat message.
+          const codeContract =
+            loop === 0 &&
+            input.mode === "chat" &&
+            input.providerId === "llamacpp" &&
+            input.toolAutonomy === "manual" &&
+            input.webMode === "off" &&
+            !codingState &&
+            !input.serverOnlyPosture &&
+            !input.parentDelegationStepId &&
+            !input.capabilityProfile &&
+            !fallbackAuthorization &&
+            !promptLabEvalIntegrityTurn &&
+            !delegatedResultContract &&
+            !toolRuns.length &&
+            !readOnlyExplorerScopeRoot &&
+            !foundNoChat &&
+            this.isLoopbackLlamaChat()
+              ? localCodeContract(completionRequest, input.content)
+              : undefined;
+          const initialPrefix = codeContract ? captureLocalChatPrefix(completionRequest) : undefined;
+          const holdProse = !!codeContract || foundNoChat || !!listingFindings();
           let streamedThinking = false;
           let streamYieldedVisibleChunk = false;
           let completion: ChatCompletionResponse;
@@ -5791,6 +5820,74 @@ export class ChatTurnAgentRunner {
               break;
             }
             assistantContent = extractMessageContent(message);
+            if (
+              codeContract &&
+              input.model &&
+              completionOutcome.status === "complete" &&
+              (completion.routing?.effectiveProviderId ?? input.providerId) === "llamacpp" &&
+              (completion.routing?.effectiveModel ?? completion.model ?? input.model) === input.model &&
+              !completion.routing?.fallbackUsed &&
+              !toolCalls.length &&
+              !toolCallProtocolIssues.length &&
+              !finalAnswerSteers.length &&
+              !looksLikeSerializedToolCallMarkupContent(assistantContent)
+            ) {
+              const target = { providerId: "llamacpp", model: input.model };
+              const checked = await verifyLocalCode(codeContract, assistantContent, async (extra) => {
+                input.signal?.throwIfAborted();
+                const window = this.readModelContextWindow(target.providerId, target.model);
+                // Reuse the actual local dispatch, including any retrieved memory.
+                // Without a captured prefix, keep the draft instead of guessing.
+                if (!initialPrefix?.messages) return;
+                const messages = [...initialPrefix.messages, ...extra];
+                if (
+                  !window ||
+                  !this.isLoopbackLlamaChat() ||
+                  Math.max(
+                    mostInputTokensRead + estimateLocalChatInput({ messages: extra }),
+                    estimateLocalChatInput({ messages }),
+                  ) +
+                    (executionBudget.maxTokens ?? OPEN_ENDED_ANSWER_ROOM_TOKENS) >=
+                    window ||
+                  !(await readFinishedWorkRoom()).mayGoOn
+                )
+                  return;
+                let corrected: ChatCompletionResponse;
+                try {
+                  corrected = await completeWithoutTools(messages, "local-code-review", {
+                    target,
+                    reasoning: completionRequest.reasoning,
+                  });
+                } catch (error) {
+                  if (
+                    isAuthoritativeModelUsageAccountingError(error) ||
+                    isAuthoritativeChatDispatchError(error) ||
+                    isChatTurnAbortError(error, input.signal) ||
+                    isDurableControlError(error)
+                  )
+                    throw error;
+                  log.warn("Local code correction unavailable", { turnId: input.turnId });
+                  return;
+                }
+                const proposal = corrected.choices?.[0]?.message as Record<string, unknown> | undefined;
+                if (
+                  !proposal ||
+                  corrected.routing?.fallbackUsed ||
+                  (corrected.routing?.effectiveProviderId ?? target.providerId) !== target.providerId ||
+                  (corrected.routing?.effectiveModel ?? corrected.model ?? target.model) !== target.model ||
+                  readToolCalls(proposal).length ||
+                  inspectToolCallProtocolIssues(proposal).length ||
+                  classifyCompletionOutcome({ completion: corrected, originalRequest: input.content }).status !==
+                    "complete"
+                )
+                  return;
+                const text = extractMessageContent(proposal);
+                return looksLikeSerializedToolCallMarkupContent(text) ? undefined : text;
+              });
+              input.signal?.throwIfAborted();
+              assistantContent = checked.answer;
+              codeVerification = checked.receipt;
+            }
             // P0-B: a terminal turn with no user-visible text (empty or
             // reasoning-only) gets ONE tool-less re-ask before we give up, as
             // long as turn budget remains. Scoped to turns with NO tool runs:
@@ -7751,6 +7848,7 @@ export class ChatTurnAgentRunner {
         : {}),
       ...(completionLatencyObserved ? { latencyMs: completionLatencyMs } : {}),
       ...(providerCallCount > 0 ? { providerCallCount } : {}),
+      ...(codeVerification ? { codeVerification } : {}),
       ...(firstProviderRequestUsage ? { firstProviderRequestUsage } : {}),
       ...(providerCallCount === 1 && localInference
         ? {
@@ -10861,6 +10959,11 @@ export class ChatTurnAgentRunner {
       result,
       fallbackPath,
     };
+  }
+
+  // Recheck the live endpoint before a private correction, even if the initial call was local.
+  private isLoopbackLlamaChat(): boolean {
+    return this.deps.isLoopbackLlamaChat?.() === true;
   }
 
   private readModelContextWindow(providerId?: string, model?: string): number | undefined {

@@ -10,6 +10,8 @@ import {
   createCompletionStreamAggregate,
 } from "./chat-agent-completion-adapters.js";
 import { bedrockEventFrame, bedrockEventStreamResponse, concatBytes } from "./llm-provider-bedrock.test-support.js";
+import { renderConversationSummaryForModel } from "./chat-compaction.js";
+import { captureLocalChatPrefix } from "./local-chat-prompt.js";
 import { LlmService, resolveOutputCapPayloadField } from "./llm-service.js";
 import { projectLlmConfigPublicValue } from "./provider-settings-public-projection.js";
 import { SecretStoreService, SecretStoreUnavailableError } from "./secret-store-service.js";
@@ -711,6 +713,111 @@ describe("LlmService", () => {
     expect(service.getDistillerRoutingConfig().activeProviderId).toBe("openai-codex");
     expect(status).not.toHaveBeenCalled();
     expect(read).not.toHaveBeenCalled();
+  });
+
+  it("sends the Qwen paste boundary only on local initial Chat requests, with or without streaming", async () => {
+    const providerId = "llamacpp";
+    const model = "Qwen4-35B-A3B";
+    const service = new LlmService(
+      {
+        activeProviderId: providerId,
+        activeModel: model,
+        providers: [
+          {
+            providerId,
+            label: "llama.cpp",
+            baseUrl: "http://127.0.0.1:8080/v1",
+            apiStyle: "openai-chat-completions",
+            defaultModel: model,
+          },
+        ],
+      },
+      process.env,
+      { secretStore: createNoopSecretStore() },
+    );
+    const rows = Array.from({ length: 500 }, (_, i) => `Record ${i} | blue | delivery complete | no changes\n`).join(
+      "",
+    );
+    const question = "Which color appears most often?";
+    const skill = {
+      role: "system" as const,
+      content: "Server-owned governed runtime skill instructions follow.\nRead only.",
+    };
+    const history = [
+      { role: "user" as const, content: "Review the records." },
+      { role: "assistant" as const, content: "Ready." },
+    ];
+    const request = {
+      providerId,
+      model,
+      messages: [skill, ...history, { role: "user" as const, content: rows + question }],
+    };
+    const expected = [...history, { role: "user", content: rows }, { role: "user", content: question }, skill];
+    const original = structuredClone(request);
+    const originalFetch = globalThis.fetch;
+    const sent: unknown[] = [];
+    globalThis.fetch = vi.fn(async (_url, init) => {
+      const payload = JSON.parse(String(init?.body));
+      sent.push(payload.messages);
+      const usage = { prompt_tokens: 4500, completion_tokens: 1, total_tokens: 4501 };
+      const answer = { role: "assistant", content: "Blue" };
+      return payload.stream
+        ? new Response(
+            `data: ${JSON.stringify({ choices: [{ index: 0, delta: answer }], usage })}\n\ndata: [DONE]\n\n`,
+            { headers: { "content-type": "text/event-stream" } },
+          )
+        : Response.json({ choices: [{ index: 0, message: answer }], usage });
+    }) as typeof fetch;
+    try {
+      expect((await service.chatCompletions(request)).usage?.prompt_tokens).toBe(4500);
+      const chunks = [];
+      for await (const chunk of service.chatCompletionsStream(request)) chunks.push(chunk);
+      expect(JSON.stringify(chunks)).toContain("Blue");
+      expect(JSON.stringify(chunks)).toContain("4501");
+      await service.chatCompletions(request, { callKind: "chat_tool_loop" });
+      expect(sent).toEqual([expected, expected, original.messages]);
+      const summary = { role: "system" as const, content: renderConversationSummaryForModel("Earlier decisions.") };
+      const closing = "Summarize the delivery status.";
+      const compacted = {
+        ...request,
+        messages: [summary, skill, ...history, { role: "user" as const, content: rows + closing }],
+      };
+      expect((await service.chatCompletions(compacted)).usage?.prompt_tokens).toBe(4500);
+      const stream = [];
+      for await (const chunk of service.chatCompletionsStream(compacted)) stream.push(chunk);
+      expect(JSON.stringify(stream)).toContain("4501");
+      expect(sent[3]).toEqual([
+        summary,
+        ...history,
+        { role: "user", content: expect.stringContaining("[Compact table data") },
+        { role: "user", content: closing },
+        skill,
+      ]);
+      expect(sent[4]).toEqual(sent[3]);
+      await service.chatCompletions(compacted, { callKind: "chat_tool_loop" });
+      expect(sent[5]).toEqual(compacted.messages);
+      expect(compacted.messages.at(-1)?.content).toBe(rows + closing);
+      expect(request).toEqual(original);
+      const withMemory = {
+        ...request,
+        messages: [
+          ...request.messages.slice(0, -1),
+          { role: "system" as const, content: "Retrieved memory" },
+          request.messages.at(-1)!,
+        ],
+      };
+      const initial = captureLocalChatPrefix(withMemory);
+      await service.chatCompletions(withMemory);
+      expect(initial.messages).toEqual(sent[6]);
+      expect(initial.messages).toContainEqual({ role: "system", content: "Retrieved memory" });
+      const streamed = captureLocalChatPrefix(withMemory);
+      for await (const chunk of service.chatCompletionsStream({ ...withMemory })) stream.push(chunk);
+      expect(streamed.messages).toEqual(sent[7]);
+      expect(streamed.messages).toEqual(initial.messages);
+      expect(JSON.stringify(withMemory)).not.toContain("localChatInitialPrefix");
+    } finally {
+      globalThis.fetch = originalFetch;
+    }
   });
 
   it("forwards Off effort to llama.cpp for JSON and streamed completions", async () => {
