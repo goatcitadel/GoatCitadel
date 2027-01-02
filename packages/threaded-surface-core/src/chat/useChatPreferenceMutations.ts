@@ -51,9 +51,11 @@ export function useChatPreferenceMutations({
         prefsRef.current = optimisticPrefs;
         setPrefs(optimisticPrefs);
       }
+      let sentRevision: number | undefined;
       try {
         const baselinePrefs =
           previousPrefs?.sessionId === sessionId ? previousPrefs : await fetchChatSessionPrefs(sessionId);
+        sentRevision = baselinePrefs.revision;
         const updated = await updateChatSessionPrefs(sessionId, {
           ...patch,
           expectedRevision: baselinePrefs.revision,
@@ -74,6 +76,11 @@ export function useChatPreferenceMutations({
           if (shouldSyncLocalState) {
             prefsRef.current = latestPrefs;
             setPrefs(latestPrefs);
+          }
+          // Nothing moved on, so the Gateway refused the choice itself, such as an agent whose model can't run.
+          if (latestPrefs.revision === sentRevision) {
+            setUiError(err.message);
+            throw err;
           }
           setPreferenceConflictDraft({ sessionId, patch });
           setUiError(

@@ -16,6 +16,11 @@ vi.mock("@goatcitadel/mission-control-shared/api/operators-agents-files", async 
   ...api,
 }));
 
+vi.mock("../../data/use-model-label", async (original) => ({
+  ...(await original<object>()),
+  useConfiguredProviders: () => [{ providerId: "openai" }],
+}));
+
 let root: Root, host: HTMLDivElement;
 const composerRef = createRef<HTMLTextAreaElement>();
 const onSetAgent = vi.fn();
@@ -112,6 +117,14 @@ it("says when the chat's agent can't be used any more", async () => {
   expect(button("Agent: Release reviewer can't be used")).toBeTruthy();
   await render(<Composer agentId="gone" />);
   expect(button("Agent: Deleted agent can't be used")).toBeTruthy();
+});
+
+it("says why an agent can't be used, and doesn't let you choose it", async () => {
+  await render(<Composer />, [agentRecord({ model: { providerId: "gone", model: "old" } }), writer]);
+  await press("Menu");
+  expect(button("Release reviewer").disabled).toBe(true);
+  expect(button("Release reviewer").textContent).toContain("Can't be used. ");
+  expect(button("Writer").disabled).toBe(false);
 });
 
 it("searches a long list, and offers another try when the list can't load", async () => {

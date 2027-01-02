@@ -3,12 +3,14 @@ import { useQuery } from "@tanstack/react-query";
 import { Check, CircleAlert, UserRoundX } from "lucide-react";
 import type { AgentProfileRecord } from "@goatcitadel/contracts";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
+import { useConfiguredProviders } from "../../data/use-model-label";
+import { cn } from "../../lib/cn";
 import { Button } from "../../ui/Button";
 import { Dialog } from "../../ui/Dialog";
 import { cockpitInputClass } from "../../ui/input-class";
 import { NativeOwnerLink } from "../../ui/NativeOwnerLink";
 import { AgentIconTile } from "../agents/AgentIconTile";
-import { agentLook } from "../agents/agent-view";
+import { agentLook, agentProblem } from "../agents/agent-view";
 import { AGENTS_HREF } from "../agents/agents-links";
 import { agentListQuery } from "../agents/agents-queries";
 import { groupAgents } from "./chat-agents";
@@ -45,6 +47,7 @@ export function ChatAgentChip({ props, agentId }: { props: ComposerProps; agentI
 
 export function ChatAgentDialog({ props, onClose }: { props: ComposerProps; onClose: () => void }) {
   const agents = useQuery(agentListQuery());
+  const providers = useConfiguredProviders();
   const [search, setSearch] = useState("");
   const opener = useRef(document.activeElement);
   const { session, projects } = props.projectSwitchContext ?? {};
@@ -99,6 +102,7 @@ export function ChatAgentDialog({ props, onClose }: { props: ComposerProps; onCl
                   agent={agent}
                   name={agent.name}
                   summary={agent.summary}
+                  problem={agentProblem(agent, providers)?.reason}
                   chosen={agent.agentId === props.currentAgentId}
                   onChoose={() => choose(agent.agentId)}
                 />
@@ -135,12 +139,15 @@ function AgentChoice({
   agent,
   name,
   summary,
+  problem,
   chosen,
   onChoose,
 }: {
   agent?: AgentProfileRecord;
   name: string;
   summary: string;
+  /** Why the Gateway would refuse it. */
+  problem?: string;
   chosen: boolean;
   onChoose: () => void;
 }) {
@@ -148,8 +155,9 @@ function AgentChoice({
     <button
       type="button"
       aria-pressed={chosen}
+      disabled={Boolean(problem)}
       onClick={onChoose}
-      className="flex min-h-11 w-full items-center gap-3 rounded-md px-2 py-1.5 text-left hover:bg-sunken"
+      className="flex min-h-11 w-full items-center gap-3 rounded-md px-2 py-1.5 text-left enabled:hover:bg-sunken"
     >
       {agent ? (
         <AgentIconTile {...agentLook(agent)} small />
@@ -160,7 +168,9 @@ function AgentChoice({
       )}
       <span className="min-w-0 flex-1">
         <span className="block truncate text-sm font-medium text-fg">{name}</span>
-        <span className="block truncate text-xs text-fg-secondary">{summary}</span>
+        <span className={cn("block text-xs text-fg-secondary", !problem && "truncate")}>
+          {problem ? `Can't be used. ${problem}` : summary}
+        </span>
       </span>
       {chosen ? <Check aria-hidden="true" className="size-4 shrink-0 text-accent" /> : null}
     </button>
