@@ -1,5 +1,6 @@
 import { useQuery } from "@tanstack/react-query";
 import { ArrowUp, X } from "lucide-react";
+import { Button } from "../../ui/Button";
 import { Field } from "../../ui/Field";
 import { IconButton } from "../../ui/IconButton";
 import { cockpitInputClass } from "../../ui/input-class";
@@ -10,6 +11,9 @@ function useAgentNames() {
   const agents = useQuery(agentListQuery());
   const items = agents.data?.items;
   return {
+    failed: agents.isError,
+    retry: () => void agents.refetch(),
+    loading: agents.isPending,
     active: items?.filter((agent) => agent.lifecycleStatus === "active") ?? [],
     nameOf: (agentId: string) => {
       if (!items) return agents.error ? "Name not available" : "Loading…";
@@ -30,7 +34,7 @@ export function PreferredAgentsField({
   disabled: boolean;
   onChange: (agentIds: string[]) => void;
 }) {
-  const { active, nameOf } = useAgentNames();
+  const { active, nameOf, failed, loading, retry } = useAgentNames();
   const choices = active.filter((agent) => !value.includes(agent.agentId));
   return (
     <div className="grid gap-2">
@@ -43,7 +47,15 @@ export function PreferredAgentsField({
             disabled={disabled || !choices.length}
             onChange={(event) => onChange([...value, event.target.value])}
           >
-            <option value="">{choices.length ? "Add an agent" : "No more agents to add"}</option>
+            <option value="">
+              {choices.length
+                ? "Add an agent"
+                : loading
+                  ? "Loading your agents…"
+                  : failed
+                    ? "Agents not available"
+                    : "No more agents to add"}
+            </option>
             {choices.map((agent) => (
               <option key={agent.agentId} value={agent.agentId}>
                 {agent.name}
@@ -52,6 +64,14 @@ export function PreferredAgentsField({
           </select>
         )}
       </Field>
+      {failed ? (
+        <div className="flex flex-wrap items-center gap-2 text-sm text-fg-secondary">
+          <span>{active.length ? "This list may be out of date." : "Your agents couldn't be loaded."}</span>
+          <Button size="sm" onClick={retry}>
+            Try again
+          </Button>
+        </div>
+      ) : null}
       {value.length ? (
         <ol aria-label="Preferred agents, in order" className="grid gap-1">
           {value.map((agentId, index) => (

@@ -13,6 +13,7 @@ vi.mock("@goatcitadel/mission-control-shared/api/client", async (original) => ({
 const prefs = (revision: number) => ({ sessionId: "chat-1", revision, mode: "chat" }) as ChatSessionPrefsRecord;
 const setUiError = vi.fn();
 const setDraft = vi.fn();
+let pending = 0;
 let patch: ReturnType<typeof useChatPreferenceMutations>["handlePrefPatch"];
 const input = {
   lastLocalPrefMutationAtRef: { current: 0 },
@@ -24,6 +25,7 @@ const input = {
   setPreferenceConflictDraft: setDraft,
   refreshChatSessionAggregate: vi.fn(async () => undefined),
   setUiError,
+  setAgentChangesPending: (change: unknown) => void (pending = (change as (count: number) => number)(pending)),
 };
 function Host() {
   patch = useChatPreferenceMutations(input).handlePrefPatch;
@@ -57,4 +59,20 @@ it("keeps the choice to try again when the chat really did change elsewhere", as
   await patch({ agentId: "writer" });
   expect(setUiError).toHaveBeenCalledWith(expect.stringContaining("changed elsewhere"));
   expect(setDraft).toHaveBeenCalledWith({ sessionId: "chat-1", patch: { agentId: "writer" } });
+});
+
+it("counts a new agent as pending until it is saved, and no other setting", async () => {
+  let save = (_prefs: ChatSessionPrefsRecord) => undefined as void;
+  api.updateChatSessionPrefs.mockImplementation(() => new Promise((resolve) => void (save = resolve)));
+  const saving = patch({ agentId: null });
+  expect(pending).toBe(1);
+  save(prefs(5));
+  await saving;
+  expect(pending).toBe(0);
+  refuse();
+  api.fetchChatSessionPrefs.mockResolvedValue(prefs(5));
+  await patch({ agentId: "writer" });
+  expect(pending).toBe(0);
+  void patch({ speedMode: "standard" });
+  expect(pending).toBe(0);
 });

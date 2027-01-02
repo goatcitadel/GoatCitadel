@@ -186,6 +186,7 @@ export function useChatGovernedActionComposition({
   const preferenceActions = useChatPreferenceMutations({
     lastLocalPrefMutationAtRef: coordination.lastLocalPrefMutationAtRef,
     prefMutationSequenceRef: coordination.prefMutationSequenceRef,
+    setAgentChangesPending: coordination.setAgentChangesPending,
     prefsRef: execution.outbound.prefsRef,
     selectedSession: session.threadController.selectedSession,
     setPrefs: session.sessionData.setPrefs,
