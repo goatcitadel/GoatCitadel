@@ -73,27 +73,57 @@ export function buildComparisonMessages(input: {
   readonly roomChars: number;
 }): ChatCompletionRequest["messages"] {
   const roomChars = Math.max(MIN_ROOM_CHARS, input.roomChars);
+  const instructions = [...INSTRUCTIONS, ...(input.things ? [SAME_THINGS_AGAIN] : [])].join("\n");
   const requestChars = Math.min(REQUEST_CHARS, Math.floor(roomChars / 5));
-  const reply = input.answer.slice(0, Math.min(REPLY_CHARS, Math.floor(roomChars / 4)));
-  const taken = requestChars * (1 + input.additions.length) + reply.length;
-  const room = Math.max(roomChars / 4, Math.min(RESULTS_CHARS, roomChars - taken));
+  const replyChars = Math.min(REPLY_CHARS, Math.floor(roomChars / 4));
+  const addedLater: string[] = [];
+  let additionRoom = Math.min(REQUEST_CHARS, Math.floor(roomChars / 8));
+  for (let index = input.additions.length - 1; index >= 0 && additionRoom > 3; index -= 1) {
+    const addition = fitJsonText(input.additions[index]!, additionRoom - 1);
+    addedLater.push(addition);
+    additionRoom -= JSON.stringify(addition).length + 1;
+  }
+  const things = input.things?.map((thing, index) => ({ id: `t${index + 1}`, thing }));
+  if (things?.length) {
+    const overhead = JSON.stringify(things.map(({ id }) => ({ id, thing: "" }))).length;
+    const perThing = Math.floor((Math.floor(roomChars / 8) - overhead) / things.length) + 2;
+    for (const entry of things) entry.thing = fitJsonText(entry.thing, perThing);
+  }
+  // Reserve the exact envelope, including the largest possible omission count.
+  const data = {
+    request: fitJsonText(input.request, requestChars),
+    ...(addedLater.length ? { addedLater: addedLater.reverse() } : {}),
+    ...(things ? { things } : {}),
+    reply: fitJsonText(input.answer, replyChars),
+    results: [] as DescribedResult[],
+    resultsLeftOut: input.results.length,
+  };
+  const room = Math.min(RESULTS_CHARS, roomChars - instructions.length - JSON.stringify(data).length);
   const { entries, leftOut } = describeResults(input.results, room, input.task);
   return [
-    { role: "system", content: [...INSTRUCTIONS, ...(input.things ? [SAME_THINGS_AGAIN] : [])].join("\n") },
+    { role: "system", content: instructions },
     {
       role: "user",
       content: JSON.stringify({
-        request: input.request.slice(0, requestChars),
-        ...(input.additions.length > 0
-          ? { addedLater: input.additions.map((text) => text.slice(0, requestChars)) }
-          : {}),
-        ...(input.things ? { things: input.things.map((thing, index) => ({ id: `t${index + 1}`, thing })) } : {}),
-        reply,
+        ...data,
         results: entries,
-        ...(leftOut > 0 ? { resultsLeftOut: leftOut } : {}),
+        resultsLeftOut: leftOut || undefined,
       }),
     },
   ];
+}
+
+/** Escaped characters can use several characters of the serialized prompt. */
+function fitJsonText(text: string, room: number): string {
+  let low = 0;
+  let high = Math.min(text.length, Math.max(0, room - 2));
+  if (JSON.stringify(text.slice(0, high)).length <= room) return text.slice(0, high);
+  while (low < high) {
+    const middle = Math.ceil((low + high) / 2);
+    if (JSON.stringify(text.slice(0, middle)).length <= room) low = middle;
+    else high = middle - 1;
+  }
+  return text.slice(0, low);
 }
 
 interface DescribedResult {
@@ -115,7 +145,7 @@ function describeResults(results: readonly WorkResult[], room: number, task: Fin
     let entry: DescribedResult | undefined = withOutput ? describeResult(result, task, true) : undefined;
     withOutput = entry !== undefined && JSON.stringify(entry).length <= left - room * LISTED_ONLY_SHARE;
     if (!entry || !withOutput) entry = describeResult(result, task, false);
-    left -= JSON.stringify(entry).length;
+    left -= JSON.stringify(entry).length + (entries.length > 0 ? 1 : 0);
     if (left < 0) return { entries: entries.reverse(), leftOut: index + 1 };
     entries.push(entry);
   }

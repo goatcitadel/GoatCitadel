@@ -31,7 +31,7 @@ function Sentence({ review }: { review: ReviewRunRecord }) {
       );
     }
     case "failed":
-      return <>This review didn't finish.</>;
+      return "This review didn't finish.";
     case "cancelled":
       return <>This review was stopped.</>;
     case "completed": {

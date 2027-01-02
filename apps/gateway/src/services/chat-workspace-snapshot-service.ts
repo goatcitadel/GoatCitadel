@@ -63,7 +63,7 @@ async function openProjectGit(cwd: string): Promise<RunGit> {
  */
 export class ChatWorkspaceSnapshotService {
   private readonly cache = new Map<string, ChatWorkspaceSnapshotRecord>();
-  private readonly inFlight = new Map<string, Promise<ChatWorkspaceSnapshotRecord>>();
+  private readonly inFlight = new Map<string, { promise: Promise<ChatWorkspaceSnapshotRecord> }>();
   private readonly boundTurnIds = new Map<string, string>();
   private readonly openGit: (cwd: string) => Promise<RunGit>;
   private readonly now: () => Date;
@@ -90,13 +90,13 @@ export class ChatWorkspaceSnapshotService {
     const cached = this.cache.get(cacheKey);
     if (cached) return cached;
     const active = this.inFlight.get(cacheKey);
-    if (active) return active;
+    if (active) return active.promise;
 
     const capturedAt = this.now().toISOString();
-    const pending = this.captureFresh(input, cacheKey, capturedAt);
+    const pending = { promise: this.captureFresh(input, cacheKey, capturedAt) };
     this.inFlight.set(cacheKey, pending);
     try {
-      return await pending;
+      return await pending.promise;
     } catch (error) {
       if (!this.cache.has(cacheKey)) this.boundTurnIds.delete(cacheKey);
       throw error;

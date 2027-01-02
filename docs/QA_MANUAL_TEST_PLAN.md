@@ -1160,11 +1160,12 @@ Steps:
 7. Edit a test that has a result, and look at that result.
 8. Switch the skill off, look at Test this skill, and switch the skill on again.
 9. Open the same skill in Classic (`/library/skills?shell=classic`).
+10. In a disposable setup, make the selected test provider fail to answer, then run one test.
 
 Expected:
 
 - The section says that tests run without GoatCitadel's tools, and that a model with a web search of its own may still search.
-- Each result reads Passed, or Missing with what was left out, and names the model, its time and its cost. A cost that isn't known reads "cost unknown", never $0.00.
+- Each result reads Passed or Missing with what was left out, or shows why there was no answer. With a model call, the result names the model and shows its time and cost. An unknown cost reads "cost unknown". A test stopped before any model call can omit these details.
 - The run goes on during the reload. A stopped run keeps the answers that came in and says how many tests were not done.
 - Fix it in Chat opens a new chat with a message that names the skill, the request and what was missing. Nothing is sent until you send it.
 - A suggestion is saved only when you add it.

@@ -93,9 +93,14 @@ function describeSkill({ name, description, instructionBody }: SkillListItem, te
 function readSuggestions(text: string): SkillTestDraft[] {
   const reply = replySchema.safeParse(parseLooseJsonRecord(text));
   if (!reply.success) return [];
+  const seen = new Set<string>();
   return reply.data.tests.flatMap((entry) => {
     const draft = draftSchema.safeParse(entry);
-    return draft.success ? [withoutSecrets(draft.data)] : [];
+    if (!draft.success) return [];
+    const clean = withoutSecrets(draft.data);
+    if (seen.has(clean.request)) return [];
+    seen.add(clean.request);
+    return [clean];
   });
 }
 
