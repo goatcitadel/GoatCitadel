@@ -948,11 +948,12 @@ describe("Postgres migration ledger compatibility", () => {
     // v258 adds the icon and color of an agent profile (one column).
     // v259 adds agent tests: saved ones, runs, results and scores (four tables, 37 columns, five indexes).
     // v260 adds a person's rating of an agent's run, and the order its activity is read in (four columns, one index).
+    // v261 adds the agents a project prefers (one column).
     // Keep independent drift tripwires for the complete current shape.
     assert.equal(manifest.tables.length, 394);
     assert.equal(
       manifest.tables.reduce((count, table) => count + table.columns.length, 0),
-      5_352,
+      5_353,
     );
     assert.equal(manifest.indexes.length, 806);
     assert.deepEqual(

@@ -1,6 +1,6 @@
 import type { ReactNode } from "react";
 import type { ChatCompletionReasoningEffort } from "@goatcitadel/contracts";
-import { Library, Target } from "lucide-react";
+import { Bot, Library, Target } from "lucide-react";
 import { ChatComposerControls } from "./ChatComposerControls";
 import type { ComposerSources } from "./ChatComposerTools";
 import { ChatOptionRow } from "./ChatOptionRow";
@@ -26,7 +26,7 @@ export function ChatComposerPhoneOptions({
   commands: ReactNode;
   onClose: () => void;
 }) {
-  const sessionId = props.selectedSessionId;
+  const { selectedSessionId: sessionId, onChooseAgent } = props;
   return (
     <ChatComposerControls
       props={props}
@@ -36,6 +36,17 @@ export function ChatComposerPhoneOptions({
       commands={
         <>
           {commands}
+          {onChooseAgent ? (
+            <ChatOptionRow
+              icon={<Bot aria-hidden="true" className="size-4 shrink-0" />}
+              label={props.currentAgentId ? "Change agent" : "Choose an agent"}
+              disabled={props.historicalReadOnly || Boolean(props.sessionControlBanner)}
+              onClick={() => {
+                onClose();
+                onChooseAgent();
+              }}
+            />
+          ) : null}
           {sessionId ? (
             <ChatOptionRow
               icon={<Target aria-hidden="true" className="size-4 shrink-0" />}

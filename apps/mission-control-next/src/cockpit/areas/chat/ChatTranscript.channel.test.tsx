@@ -172,6 +172,18 @@ describe("ChatTranscript system notices", () => {
     expect(container.textContent).not.toContain("What would you like to work on?");
   });
 
+  it("says above a message that another agent answers from there", async () => {
+    const turns = [
+      channelTurn("first", "operator", "2026-10-25T10:00:00Z"),
+      { ...channelTurn("second", "operator", "2026-10-25T10:02:00Z"), agent: { agentId: "qa", name: "QA" } },
+      { ...channelTurn("third", "operator", "2026-10-25T10:04:00Z"), agent: null },
+    ];
+    await render(<ChatTranscript props={props(turns)} />);
+    expect(container.textContent).toMatch(
+      /User first.*QA answers from here.*User second.*No agent from here.*User third/su,
+    );
+  });
+
   it("keeps each notice in order and in its own Chat", async () => {
     const turns = [
       channelTurn("first", "operator", "2026-10-25T10:00:00Z"),

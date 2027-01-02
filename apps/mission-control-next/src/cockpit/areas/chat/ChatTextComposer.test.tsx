@@ -4,15 +4,12 @@ import { createRoot, type Root } from "react-dom/client";
 import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { WHATSAPP_REPLY_WINDOW_CLOSED } from "@goatcitadel/contracts";
 import type { MissionThreadedActiveSessionSurfaceProps } from "@goatcitadel/threaded-surface-core";
-import {
-  ChatTextComposer,
-  cockpitSendBlockReason,
-  ROUTE_CHECK_HINT_DELAY_MS,
-  type ComposerProps,
-} from "./ChatTextComposer";
+import { ChatTextComposer, ROUTE_CHECK_HINT_DELAY_MS, type ComposerProps } from "./ChatTextComposer";
+import { composerSendBlock } from "./composer-send-block";
 import { setRunningChatGoal } from "./chat-goal-ui";
 import { withoutFileInput } from "./channel-file-input";
 type SourcesCode = typeof import("../../../features/threaded-surface/ThreadedExternalSourceStrip");
+const cockpitSendBlockReason = (props: ComposerProps) => composerSendBlock(props)?.message ?? null;
 const sourcesCode = vi.hoisted(() => ({
   starts: 0,
   held: undefined as Promise<void> | undefined,

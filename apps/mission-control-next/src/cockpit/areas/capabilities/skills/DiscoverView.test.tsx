@@ -24,6 +24,10 @@ const api = vi.hoisted(() => ({
   fetchCapabilitySkillDiscover: vi.fn(),
   setCapabilitySkillState: vi.fn(),
 }));
+vi.mock("@goatcitadel/mission-control-shared/api/operators-agents-files", async (original) => ({
+  ...(await original<object>()),
+  fetchAgents: async () => ({ items: [] }),
+}));
 vi.mock("@goatcitadel/mission-control-shared/api/capability-skills", () => api);
 vi.mock(
   "@goatcitadel/mission-control-shared/api/capability-skill-tests",

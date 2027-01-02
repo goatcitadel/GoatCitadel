@@ -8,6 +8,7 @@ import { Section } from "../../../ui/Section";
 import { DisclosureSummary } from "../../../ui/DisclosureSummary";
 import { TechnicalDetails } from "../../../ui/TechnicalDetails";
 import { CapabilityPolicyEvidence, CapabilitySourceEvidence } from "../../library/CapabilityEvidence";
+import { AgentsNaming, skillRule } from "../../agents/AgentsNaming";
 import { SkillInstructions } from "./SkillInstructions";
 import { SKILL_SCAN_FINDING_COPY } from "./skill-check-copy";
 import { presentSkillReview, presentSkillSource } from "./skill-source";
@@ -142,6 +143,7 @@ export function SkillPanelDetail({ item, query }: { item: CapabilitySkillItem; q
         <Instructions query={query} />
       </Section>
       <SkillTests item={item} />
+      <AgentsNaming rule={(agent) => skillRule(agent, item.skillId)} />
       <Section title="Where it came from" headingLevel={3}>
         <p className="text-sm text-fg-secondary">{review ? `${source} · ${review}` : source}</p>
       </Section>

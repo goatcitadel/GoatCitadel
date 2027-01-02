@@ -1,5 +1,6 @@
 import { useTranscriptAnnouncement, type ChatTranscriptProps } from "./use-transcript-announcement";
-import { ChatSystemNotice, partitionSystemNotices } from "./ChatSystemNotice";
+import { useAgentChanges } from "./chat-agent-changes";
+import { BeforeTurn, ChatSystemNotice, partitionSystemNotices } from "./ChatSystemNotice";
 import { Turn, ChatTranscriptEmpty, ChatTranscriptFooter, type TranscriptFooterContext } from "./ChatTranscriptContent";
 
 import { SkillDraftEmpty } from "./use-turn-skill-capture";
@@ -66,6 +67,7 @@ export function ChatTranscript({
     () => partitionSystemNotices(systemNotices, visibleTurns),
     [systemNotices, visibleTurns],
   );
+  const changedAgents = useAgentChanges(visibleTurns, props.thread?.historyPending);
   const pendingTurnId = preview?.turnId ?? props.activeStreamingTurnId;
   const hasPreviewTurn = visibleTurns.some((turn) => turn.turnId === pendingTurnId);
   const latestTurn = visibleTurns.at(-1);
@@ -304,9 +306,7 @@ export function ChatTranscript({
   );
   const renderTurn = (turn: ChatThreadTurnRecord, position: number) => (
     <>
-      {noticesBeforeTurn.get(turn.turnId)?.map((notice) => (
-        <ChatSystemNotice key={notice.noticeId} notice={notice} />
-      ))}
+      <BeforeTurn notices={noticesBeforeTurn.get(turn.turnId)} agentChange={changedAgents.get(turn.turnId)} />
       <Turn
         turn={turn}
         position={position}

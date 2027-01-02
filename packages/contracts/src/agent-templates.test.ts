@@ -2,17 +2,8 @@ import { describe, expect, it } from "vitest";
 import { AgentAppearanceSchema, AgentSpecialistSchema, AGENT_TEMPLATES, BUILTIN_AGENT_PROFILES } from "./index.js";
 
 describe("agent templates", () => {
-  it("offers eight ways of working beside the built-in roles", () => {
-    expect(AGENT_TEMPLATES.map(({ name }) => name)).toEqual([
-      "Technical Writer",
-      "Data Analyst",
-      "Code Reviewer",
-      "Customer Support",
-      "Project Manager",
-      "Content Planner",
-      "Documentation Specialist",
-      "Personal Productivity",
-    ]);
+  it("offers the two ways of working that beat a generalist, beside the built-in roles", () => {
+    expect(AGENT_TEMPLATES.map(({ name }) => name)).toEqual(["Code Reviewer", "Content Planner"]);
     const roles = new Set(BUILTIN_AGENT_PROFILES.map(({ roleId }) => roleId));
     expect(AGENT_TEMPLATES.filter(({ id }) => roles.has(id) || id === "goatherder")).toEqual([]);
   });

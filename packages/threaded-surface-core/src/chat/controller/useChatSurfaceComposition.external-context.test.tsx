@@ -32,10 +32,12 @@ function Harness({
   selected,
   draft = "Continue my work",
   historical = false,
+  agentChangesPending = 0,
 }: {
   selected: string[];
   draft?: string;
   historical?: boolean;
+  agentChangesPending?: number;
 }) {
   const session = {
     sessionData: {
@@ -68,6 +70,7 @@ function Harness({
       lastCapabilitySuggestionSyncKeyRef: { current: null },
       lastSpecialistSuggestionSyncKeyRef: { current: null },
       activeStreamRef: { current: null },
+      agentChangesPending,
     },
     submission: { currentRoutePreflight: null, routePreflight: {}, providerRouting: {}, orchestration: {} },
     oneShotContext: {},
@@ -129,4 +132,13 @@ it("restores ordinary Chat submission after explicit clearing and leaves bound i
   expect(result.canSend).toBe(false);
   expect(result.historicalModeActive).toBe(true);
   expect(result.capabilityProfileInspection).toBe(inspection);
+});
+it("waits to send until the agent just chosen is saved", async () => {
+  await act(async () => root.update(<Harness selected={[]} agentChangesPending={1} />));
+  expect(result.canSend).toBe(false);
+  await act(async () => send.handleSendWithKnowledge());
+  expect(handleSend).not.toHaveBeenCalled();
+  expect(notice).toHaveBeenCalledWith(expect.stringContaining("Saving the agent"), "warning");
+  await act(async () => root.update(<Harness selected={[]} />));
+  expect(result.canSend).toBe(true);
 });

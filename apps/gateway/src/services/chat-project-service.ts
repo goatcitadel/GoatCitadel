@@ -44,6 +44,7 @@ export class ChatProjectService {
     description?: string;
     workspacePath: string;
     color?: string;
+    preferredAgentIds?: string[];
   }): Promise<ChatProjectRecord> {
     const created = await this.ctx.storage.chatProjects.create({
       ...input,
@@ -157,6 +158,7 @@ export class ChatProjectService {
       description?: string;
       workspacePath?: string;
       color?: string;
+      preferredAgentIds?: string[];
     },
     expectedRevision: number,
   ): Promise<ChatProjectRecord> {

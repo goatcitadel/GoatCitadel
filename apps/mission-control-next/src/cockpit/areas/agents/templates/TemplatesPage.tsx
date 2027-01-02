@@ -28,7 +28,7 @@ export function TemplatesPage() {
       </Section>
       <Section
         title="More starting points"
-        description="New, and not yet compared with Goatherder on its own. Test one before you rely on it."
+        description="Each scored better than Goatherder on its own in a small test. Try one on your own work before you rely on it."
       >
         <Rows templates={MORE_TEMPLATES} onUse={({ draft }) => setNext(draft)} />
       </Section>

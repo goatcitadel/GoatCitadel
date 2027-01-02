@@ -1,7 +1,7 @@
 import type { InitialOutboundSessionCreation } from "../useChatSessionControls";
 import type { ChatThreadResponse } from "@goatcitadel/contracts";
 import type { ChatThreadNotice } from "@goatcitadel/mission-control-shared/components/chat/ChatThreadPrimitives";
-import { useRef } from "react";
+import { useRef, useState } from "react";
 import { captureOutboundRequestPrefsSnapshot, type ActiveChatStreamState } from "../useChatOutboundExecution";
 import type { OutboundQueueItem, OutboundRequestPrefsSnapshot } from "../useChatSurfaceOrchestration";
 
@@ -11,6 +11,8 @@ export function useChatControllerCoordination() {
   const composerRef = useRef<HTMLTextAreaElement | null>(null);
   const lastLocalPrefMutationAtRef = useRef(0);
   const prefMutationSequenceRef = useRef(0);
+  /** Choices of an agent still being saved. The Gateway answers with the saved one, so Send waits for it. */
+  const [agentChangesPending, setAgentChangesPending] = useState(0);
   const lastPublishedWorkTrustSummaryRef = useRef<string | null>(null);
   const lastCapabilitySuggestionSyncKeyRef = useRef<string | null>(null);
   const lastSpecialistSuggestionSyncKeyRef = useRef<string | null>(null);
@@ -53,6 +55,8 @@ export function useChatControllerCoordination() {
     lastCapabilitySuggestionSyncKeyRef,
     lastSpecialistSuggestionSyncKeyRef,
     prefMutationSequenceRef,
+    agentChangesPending,
+    setAgentChangesPending,
     fileInputRef,
   };
 }

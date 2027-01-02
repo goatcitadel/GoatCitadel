@@ -6,6 +6,8 @@ export type ComposerProps = ChatMediaProps & {
   channelReply?: ChannelReply;
   /** Set while a channel conversation's channel is not known yet: the composer is neutral and cannot send. */
   channelCheck?: ChannelCheck;
+  /** Opens the choice of agent. Set by the composer, which owns that dialog. */
+  onChooseAgent?: () => void;
 } & Pick<
     MissionThreadedActiveSessionSurfaceProps,
     | "queueItems"
@@ -50,6 +52,8 @@ export type ComposerProps = ChatMediaProps & {
     | "onRequestModelChange"
     | "onRequestModelChoice"
     | "reasoningEffortsFor"
+    | "currentAgentId"
+    | "onSetAgent"
     | "currentThinkingLevel"
     | "onSetThinkingLevel"
     | "activePersonality"
