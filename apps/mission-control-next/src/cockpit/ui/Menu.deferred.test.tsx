@@ -323,6 +323,36 @@ describe("deferred Menu public contract", () => {
       expect(changes.mock.calls).toEqual([[true]]);
     },
   );
+  it("keeps a reopened menu open when the previous close returns focus late", async () => {
+    const changes = vi.fn();
+    await render({ onOpenChange: changes });
+    await clickSequence(trigger());
+    await ready();
+    // The SDK returns focus in a zero-delay timer after a menu unmounts. Hold that timer
+    // so the next click always lands first, as it can when the page is busy.
+    const late: (() => void)[] = [];
+    const schedule = globalThis.setTimeout;
+    const timers = vi
+      .spyOn(globalThis, "setTimeout")
+      .mockImplementation(((callback: () => void, delay?: number, ...args: unknown[]) =>
+        delay === 0 ? late.push(callback) : schedule(callback, delay, ...args)) as unknown as typeof setTimeout);
+    await key(menu()!, "Escape");
+    timers.mockRestore();
+    expect(menu()).toBeNull();
+    expect(late).not.toHaveLength(0);
+    changes.mockClear();
+    await clickSequence(trigger());
+    await ready();
+    const reopened = menu()!;
+    expect(reopened.contains(document.activeElement)).toBe(true);
+    await act(async () => late.forEach((run) => run()));
+    expect(menu()).toBe(reopened);
+    expect(reopened.contains(document.activeElement)).toBe(true);
+    expect(changes.mock.calls).toEqual([[true]]);
+    await key(reopened, "Escape");
+    await closed();
+    await vi.waitFor(() => expect(document.activeElement).toBe(trigger()));
+  });
   it("keeps prevented READY keyboard opening under the real public SDK, with one external callback", async () => {
     await render({ asChild: true });
     await clickSequence(trigger());

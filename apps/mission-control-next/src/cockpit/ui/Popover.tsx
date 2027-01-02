@@ -118,6 +118,13 @@ export const PopoverContent = forwardRef<
       onCloseAutoFocus={(event) => {
         onCloseAutoFocus?.(event);
         if (event.defaultPrevented) return;
+        // The SDK returns focus a task after unmount. If the panel has reopened by then, this
+        // event belongs to the old content, and moving focus would pull it out of the new panel.
+        const reopened = state.content.current;
+        if (reopened && reopened !== event.target) {
+          event.preventDefault();
+          return;
+        }
         const ticket = state.intent.current;
         if (!ticket || !state.isCurrent(ticket.owner) || !ticket.restore || !state.ownsFocus(ticket))
           event.preventDefault();
