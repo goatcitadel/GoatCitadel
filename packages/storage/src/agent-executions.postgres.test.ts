@@ -4,6 +4,7 @@ import { after, before, describe, it } from "node:test";
 import { Pool } from "pg";
 import { agentActivityTests } from "./agent-activity.test-support.js";
 import { agentExecutionTests } from "./agent-executions.test-support.js";
+import { agentNoteTests } from "./agent-notes.test-support.js";
 import { POSTGRES_MIGRATIONS } from "./postgres/migrations.js";
 import { applyPostgresMigrationsSync } from "./postgres/migrator.js";
 import { PostgresSyncDatabaseClient } from "./postgres/sync.js";
@@ -16,19 +17,20 @@ const catalog = (db: PostgresSyncDatabaseClient) => ({
     .prepare(
       `SELECT table_name, column_name, data_type, is_nullable, column_default FROM information_schema.columns
        WHERE table_schema = current_schema()
-         AND (table_name = 'agent_executions' OR (table_name = 'chat_session_prefs' AND column_name = 'agent_id'))
+         AND (table_name IN ('agent_executions', 'agent_notes', 'agent_note_chats') OR (table_name = 'chat_session_prefs' AND column_name = 'agent_id'))
        ORDER BY table_name, column_name`,
     )
     .all(),
   constraints: db
     .prepare(
       `SELECT conname, pg_get_constraintdef(oid) AS definition FROM pg_constraint
-       WHERE conrelid = to_regclass('agent_executions') ORDER BY conname`,
+       WHERE conrelid IN (to_regclass('agent_executions'), to_regclass('agent_notes'), to_regclass('agent_note_chats'))
+       ORDER BY conname`,
     )
     .all(),
   indexes: db
     .prepare(
-      `SELECT indexname FROM pg_indexes WHERE schemaname = current_schema() AND tablename = 'agent_executions'
+      `SELECT indexname FROM pg_indexes WHERE schemaname = current_schema() AND tablename IN ('agent_executions', 'agent_notes', 'agent_note_chats')
        ORDER BY indexname`,
     )
     .all(),
@@ -66,8 +68,10 @@ describe("agents in admitted work, on PostgreSQL", { skip: !connectionString }, 
     applyPostgresMigrationsSync(upgraded, {
       migrations: POSTGRES_MIGRATIONS.filter(({ version }) => version <= 254),
     });
-    // A new database renders its first tables from today's SQLite schema. An older install has neither of these.
+    // A new database renders its first tables from today's SQLite schema. An older install has none of these.
     upgraded.exec("DROP TABLE IF EXISTS agent_executions");
+    upgraded.exec("DROP TABLE IF EXISTS agent_notes");
+    upgraded.exec("DROP TABLE IF EXISTS agent_note_chats");
     upgraded.exec("ALTER TABLE chat_session_prefs DROP COLUMN IF EXISTS agent_id");
     applyPostgresMigrationsSync(upgraded);
   });
@@ -80,15 +84,17 @@ describe("agents in admitted work, on PostgreSQL", { skip: !connectionString }, 
   describe("in a new database", () => {
     agentExecutionTests(() => fresh);
     agentActivityTests(() => fresh);
+    agentNoteTests(() => fresh);
   });
   describe("in an upgraded database", () => {
     agentExecutionTests(() => upgraded);
     agentActivityTests(() => upgraded);
+    agentNoteTests(() => upgraded);
   });
 
   it("gives an upgraded install the same tables as a new one", () => {
-    assert.equal(catalog(fresh).columns.length, 16);
-    assert.equal(catalog(fresh).indexes.length, 4);
+    assert.equal(catalog(fresh).columns.length, 30);
+    assert.equal(catalog(fresh).indexes.length, 7);
     assert.deepEqual(catalog(upgraded), catalog(fresh));
   });
 });

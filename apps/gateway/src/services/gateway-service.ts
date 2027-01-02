@@ -1571,6 +1571,7 @@ export class GatewayService {
       searchMemory: (request) => this.memoryLifecycleService.readMemoryTool(request),
       prepareMemoryWrite: (request) => this.memoryLifecycleService.prepareMemoryWriteTool(request),
       writeMemory: (request, input) => this.memoryLifecycleService.writeMemoryTool(request, input),
+      writeAgentNote: (request) => this.memoryLifecycleService.writeAgentNoteTool(request),
       configureRuntime: (_request, targetId) => this.runtimeConfigurationService.assertConfigurationAvailable(targetId),
       resolveApprovalActionTokenSecret: (secretRef) => this.approvalRemoteTokenSecrets.resolve(secretRef),
       deleteApprovalActionTokenSecret: (secretRef) => this.approvalRemoteTokenSecrets.delete(secretRef),
@@ -3327,6 +3328,7 @@ export class GatewayService {
       validateQueuedLearningCandidate: (candidate) => validateQueuedLearningCandidate(this.storage, candidate),
       recallStorage: this.storage,
       noteRepository: this.storage.memoryNotes,
+      agentNotes: this.storage.agentNotes,
       isLearningRecallEnabled: async () =>
         config.assistant.memory.enabled && (await this.isFeatureEnabled("memoryLifecycleAdminV1Enabled")),
       context: this.memoryContextService,

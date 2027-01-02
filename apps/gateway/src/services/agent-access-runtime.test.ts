@@ -8,6 +8,7 @@ import {
   TOOLS_EVERY_AGENT_KEEPS,
   turnAgentCeiling,
   withTurnAgentLimits,
+  withTurnNoteOwner,
 } from "./agent-access-runtime.js";
 
 const layer = (access: AgentAccessInput) =>
@@ -55,6 +56,22 @@ describe("an agent's saved limits", () => {
     expect(withTurnAgentLimits(plain, {})).toBe(plain);
   });
 
+  it("name whose notes a turn may use, from the admitted agent and never from the request", () => {
+    const agent = { agentId: "qa", limits: layer({ memory: "own" }) } as never;
+    expect(ceilingOf(layer({ memory: "own" }))?.layers[0]).toMatchObject({ memory: "own", memoryOwner: "qa" });
+    const claimed = { operatorId: "me", memoryOwnerAgentId: "someone-else" };
+    expect(withTurnNoteOwner(claimed, { featureAdmission: { references: { agent } } })).toEqual({
+      operatorId: "me",
+      memoryOwnerAgentId: "qa",
+    });
+    // A worker, a turn without an agent, and a test of an agent get nobody's notes.
+    expect(withTurnNoteOwner(claimed, {})).toEqual({ operatorId: "me" });
+    const agentTest = {} as never;
+    expect(withTurnNoteOwner(claimed, { featureAdmission: { references: { agent, agentTest } } })).toEqual({
+      operatorId: "me",
+    });
+  });
+
   it("deny when they can't be read", () => {
     const ceiling = turnAgentCeiling({ agentCeiling: { version: 9 } as never }, {});
     expect(agentSkillAllowed(ceiling, "bundled:qa")).toBe(false);
@@ -65,6 +82,7 @@ describe("an agent's saved limits", () => {
     ["on", undefined, "on"],
     ["auto", "read_only", "read_only"],
     ["on", "off", "off"],
+    ["on", "own", "off"],
     ["off", "read_only", "off"],
   ] as const)("narrow a chat's memory from %s with %s to %s", (mode, memory, expected) => {
     expect(narrowMemoryMode(mode, ceilingOf(layer({ memory })))).toBe(expected);

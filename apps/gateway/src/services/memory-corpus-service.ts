@@ -1,5 +1,6 @@
-import { ConflictError, NotFoundError } from "@goatcitadel/contracts";
+import { agentMemoryAccess, agentNoteAccess, ConflictError, NotFoundError } from "@goatcitadel/contracts";
 import type {
+  AgentNoteRecord,
   MemoryCorpusSearchRequest,
   MemoryCorpusSearchResult,
   MemoryLearningRecord,
@@ -14,6 +15,10 @@ import { MemoryWriteGateService } from "./memory-write-gate-service.js";
 
 interface MemoryCorpusDependencies {
   readonly noteRepository?: Pick<AsyncStorage["memoryNotes"], "prepareWrite" | "write">;
+  readonly agentNotes?: Pick<
+    AsyncStorage["agentNotes"],
+    "prepareWrite" | "write" | "search" | "hasUsedNotes" | "holdsOthersNotes"
+  >;
   readonly recallRepository?: Pick<AsyncStorage["memoryRecall"], "searchEligibleCorpus" | "getEligibleSources">;
   readonly recallStorage?: Pick<AsyncStorage, "sessions" | "chatSessionMeta" | "chatSessionProjects" | "chatProjects">;
   readonly learnings?: Pick<AsyncStorage["memoryLearnings"], "list">;
@@ -150,7 +155,7 @@ export class MemoryCorpusService {
         message: "The canonical memory lifecycle write owner is unavailable for this session.",
       });
     const material = prepareMemoryToolWrite(request);
-    return this.deps.noteRepository.prepareWrite({
+    const target = {
       sessionId: request.sessionId,
       workspaceId: request.workspaceId,
       namespace: material.namespace,
@@ -161,17 +166,57 @@ export class MemoryCorpusService {
       ...(typeof request.args.expectedSourceHash === "string"
         ? { expectedSourceHash: request.args.expectedSourceHash }
         : {}),
-    });
+    };
+    const agentId = ownNotes(request, "write");
+    if (agentId) return this.noteStore().prepareWrite({ ...target, agentId });
+    await this.assertNoAgentNotes(request.sessionId);
+    return this.deps.noteRepository.prepareWrite(target);
+  }
+
+  /** Saves to the notes of the agent that answers this turn. The owner was fixed before anyone approved it. */
+  public async writeAgentNoteTool(request: ToolInvokeRequest): Promise<AgentNoteRecord> {
+    const binding = request.memoryWriteBinding;
+    const agentId = ownNotes(request, "write");
+    if (
+      !agentId ||
+      binding?.agentNote?.agentId !== agentId ||
+      this.deps.isMemoryRecallEnabled?.() === false ||
+      !(await this.deps.resolveLearnedMemoryPolicy(request.sessionId)).allowWrite
+    )
+      throw new ConflictError({ message: "This agent can't save to its own notes here." });
+    const notes = this.noteStore();
+    if (await notes.holdsOthersNotes(request.sessionId, agentId))
+      throw new ConflictError({
+        message:
+          "This chat holds notes from another agent or project, so this agent can't save from it. Use a new chat.",
+      });
+    const { namespace, title, content } = prepareMemoryToolWrite(request);
+    return notes.write({ binding, namespace, title, content, upsert: request.toolName === "memory.upsert" });
+  }
+
+  private noteStore(): NonNullable<MemoryCorpusDependencies["agentNotes"]> {
+    if (!this.deps.agentNotes) throw new ConflictError({ message: "Agents' own notes are unavailable." });
+    return this.deps.agentNotes;
+  }
+
+  /** Shared memory is for every agent, so nothing from a chat where an agent used its own notes may go there. */
+  private async assertNoAgentNotes(sessionId: string): Promise<void> {
+    if (await this.deps.agentNotes?.hasUsedNotes(sessionId))
+      throw new ConflictError({
+        message: "An agent used its own notes in this chat, so it can't save to shared memory. Use a new chat.",
+      });
   }
 
   public async writeMemoryTool(request: ToolInvokeRequest, input: Omit<WriteMemoryNoteInput, "binding" | "actorId">) {
     if (
       !request.memoryWriteBinding ||
+      request.memoryWriteBinding.agentNote ||
       !this.deps.noteRepository ||
       this.deps.isMemoryRecallEnabled?.() === false ||
       !(await this.deps.resolveLearnedMemoryPolicy(request.sessionId)).allowWrite
     )
       throw new ConflictError({ message: "The reviewed memory write is unavailable for this session." });
+    await this.assertNoAgentNotes(request.sessionId);
     const material = prepareMemoryToolWrite(request);
     if (
       input.namespace !== material.namespace ||
@@ -199,6 +244,8 @@ export class MemoryCorpusService {
         Number.isFinite(args.limit) ? Math.floor(Number(args.limit)) : request.toolName === "memory.read" ? 5 : 12,
       ),
     );
+    const agentId = ownNotes(request, "read");
+    if (agentId) return this.readAgentNotes(request, agentId, query, limit);
     const result = await this.searchEligibleCorpus({
       workspaceId: meta.workspaceId,
       sessionId: request.sessionId,
@@ -238,6 +285,48 @@ export class MemoryCorpusService {
     };
   }
 
+  private async readAgentNotes(
+    request: ToolInvokeRequest,
+    agentId: string,
+    query: string | undefined,
+    limit: number,
+  ): Promise<Record<string, unknown>> {
+    if (this.deps.isMemoryRecallEnabled?.() === false) {
+      return { items: [], unavailable: true, reason: "Memory is turned off." };
+    }
+    const { namespace } = request.args;
+    const notes = await this.noteStore().search({
+      agentId,
+      sessionId: request.sessionId,
+      ...(request.workspaceId === undefined ? {} : { workspaceId: request.workspaceId }),
+      ...(query?.trim() ? { query: query.slice(0, 8000) } : {}),
+      ...(typeof namespace === "string" ? { namespace } : {}),
+      limit,
+    });
+    return {
+      namespace: namespace ?? "all",
+      query: query ?? "",
+      searched: "own_notes",
+      items: notes
+        .filter(
+          ({ title, content }) =>
+            this.writeGate.evaluate({ authority: "trusted_lifecycle", content: `${title}\n${content}` }).decision !==
+            "blocked",
+        )
+        .map(({ noteId, sourceHash, namespace: savedIn, title, content, trustLevel, updatedAt }) => ({
+          sourceType: "agent_note",
+          sourceRef: noteId,
+          itemId: noteId,
+          sourceHash,
+          namespace: savedIn,
+          title,
+          snippet: content,
+          updatedAt,
+          attribution: { sourceType: "memory", sourceRef: noteId, title, trustLevel },
+        })),
+    };
+  }
+
   public async collectTrustedStandingLearnings(workspaceId: string): Promise<MemoryLearningRecord[]> {
     if (!workspaceId.trim() || !this.deps.learnings || !(await this.deps.isLearningRecallEnabled?.())) return [];
     return (await this.deps.learnings.list({ workspaceId, status: "trusted", limit: 2000 })).filter(
@@ -248,4 +337,13 @@ export class MemoryCorpusService {
           (record.claim.identity.scope.kind === "workspace" && record.claim.identity.scope.id === workspaceId)),
     );
   }
+}
+
+/** The agent whose own notes this call uses, or undefined when it uses shared memory. Policy decides if it may run. */
+function ownNotes({ policyContext }: ToolInvokeRequest, use: "read" | "write"): string | undefined {
+  const agentId = policyContext?.memoryOwnerAgentId;
+  return !agentMemoryAccess(policyContext?.agentCeiling)[use] &&
+    agentNoteAccess(policyContext?.agentCeiling, agentId)[use]
+    ? agentId
+    : undefined;
 }

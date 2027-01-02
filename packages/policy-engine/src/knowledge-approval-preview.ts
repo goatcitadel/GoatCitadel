@@ -259,7 +259,9 @@ export function knowledgeApprovalPreview(request: ToolInvokeRequest): Record<str
     title: text(args.title, request.toolName),
     scopeSummary: knowledgeScopeSummary(
       request,
-      "The namespace is the storage target; the workspace and conversation only identify who asked, not a separate storage boundary.",
+      request.memoryWriteBinding?.agentNote
+        ? "Saved to this agent's own notes for this workspace and project. Other agents and shared memory can't read them."
+        : "The namespace is the storage target; the workspace and conversation only identify who asked, not a separate storage boundary.",
     ),
     summary:
       "Approval permits this exact request to persist a memory document and indexed content. Admission is not proof of a saved document; execution and lifecycle policy still apply. Secret-looking content is redacted for review; arbitrary metadata is not displayed.",

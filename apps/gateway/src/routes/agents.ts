@@ -96,6 +96,8 @@ const revisionParamsSchema = z.object({
   revision: z.coerce.number().int().positive(),
 });
 
+const notesQuerySchema = z.strictObject({ workspaceId: z.string().trim().min(1).max(200) });
+
 const revisionListQuerySchema = z.object({
   limit: z.coerce.number().int().positive().max(200).default(50),
   before: z.coerce.number().int().positive().optional(),
@@ -258,6 +260,29 @@ export const agentsRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.send(
         await fastify.services.agents.previewAgentRuntime((request.params as { agentId: string }).agentId),
       );
+    } catch (error) {
+      return sendRouteError(reply, error, request.log);
+    }
+  });
+
+  fastify.get("/api/v1/agents/:agentId/notes", async (request, reply) => {
+    const { agentId } = request.params as { agentId: string };
+    const query = notesQuerySchema.safeParse(request.query);
+    if (!query.success) return reply.code(400).send({ error: query.error.flatten() });
+    try {
+      return reply.send({ items: await fastify.services.agents.listAgentNotes(query.data.workspaceId, agentId) });
+    } catch (error) {
+      return sendRouteError(reply, error, request.log);
+    }
+  });
+
+  fastify.delete("/api/v1/agents/:agentId/notes/:noteId", async (request, reply) => {
+    const { agentId, noteId } = request.params as { agentId: string; noteId: string };
+    const query = notesQuerySchema.safeParse(request.query);
+    if (!query.success) return reply.code(400).send({ error: query.error.flatten() });
+    try {
+      await fastify.services.agents.deleteAgentNote(query.data.workspaceId, agentId, noteId);
+      return reply.send({ deleted: true, noteId });
     } catch (error) {
       return sendRouteError(reply, error, request.log);
     }

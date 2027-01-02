@@ -1,4 +1,5 @@
 import type {
+  AgentNoteRecord,
   ContextSourceAttribution,
   IngestionBackend,
   MemoryEmbeddingProfileRequest,
@@ -55,6 +56,8 @@ export interface KnowledgeExecutorDeps {
     request: ToolInvokeRequest,
     input: Omit<WriteMemoryNoteInput, "binding" | "actorId">,
   ) => Promise<Awaited<ReturnType<AsyncStorage["memoryNotes"]["write"]>>>;
+  /** Saves to the acting agent's own notes. Their text never goes to an embedding model. */
+  writeAgentNote?: (request: ToolInvokeRequest) => Promise<AgentNoteRecord>;
   acquireLocalEmbeddingLease?: AcquireLocalEmbeddingLease;
   prepareEmbeddingUsageDispatch?: PrepareEmbeddingUsageDispatch;
   assertReadPathAllowedForRequest(
@@ -123,6 +126,19 @@ async function memoryWrite(
   deps: KnowledgeExecutorDeps,
 ) {
   const { namespace, title, content, metadata, sourceAttribution, trustLevel } = prepareMemoryToolWrite(request);
+  if (request.memoryWriteBinding?.agentNote) {
+    if (!deps.writeAgentNote) throw new Error("This agent's own notes are unavailable.");
+    const note = await deps.writeAgentNote(request);
+    return {
+      mode: upsert ? "upsert" : "write",
+      savedTo: "own_notes",
+      itemId: note.noteId,
+      sourceHash: note.sourceHash,
+      namespace: note.namespace,
+      title: note.title,
+      trustLevel: note.trustLevel,
+    };
+  }
   if (!deps.writeMemory || !request.memoryWriteBinding)
     throw new Error("The canonical memory lifecycle write owner is unavailable.");
   // Embed outside the lifecycle transaction. The owner checks the frozen scope and exact target again afterwards.
@@ -268,6 +284,8 @@ async function sessionSearch(request: ToolInvokeRequest, storage: AsyncStorage) 
     ) {
       continue;
     }
+    // An agent's own notes can be quoted there, and they are only for that agent.
+    if (hit.sessionId !== request.sessionId && (await storage.agentNotes.hasUsedNotes(hit.sessionId))) continue;
     const meta = await storage.chatSessionMeta.get(hit.sessionId);
     if (meta?.workspaceId === workspaceId && (scope === "session" || meta.includeInHistory !== false)) {
       authorizedHits.push(hit);
@@ -305,6 +323,9 @@ async function sessionHistory(request: ToolInvokeRequest, storage: AsyncStorage)
     throw new Error("session.history requires an exact messageId and positive sequence from session.search");
   }
   const workspaceId = await resolveAuthorizedSessionWorkspace(request, storage, targetSessionId);
+  if (targetSessionId !== request.sessionId && (await storage.agentNotes.hasUsedNotes(targetSessionId))) {
+    throw new Error("An agent used its own notes in that chat, so other chats can't read it.");
+  }
   const window = await storage.chatMessages.readAnchoredWindow(
     { workspaceId, sessionId: targetSessionId, messageId, sequence },
     limit,

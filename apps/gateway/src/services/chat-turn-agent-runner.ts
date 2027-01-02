@@ -1,4 +1,4 @@
-import { turnAgentCeiling, withTurnAgentLimits } from "./agent-access-runtime.js";
+import { turnAgentCeiling, withTurnAgentLimits, withTurnNoteOwner } from "./agent-access-runtime.js";
 import { captureLocalChatPrefix, readLlamaTimings } from "./local-chat-prompt.js";
 import { localCodeContract, verifyLocalCode } from "./local-code-check.js";
 import { applyDelegatedSpecialist } from "./agent-specialist-service.js";
@@ -1446,8 +1446,8 @@ export function buildTurnToolPolicyContext(
     fullWebAccess: input.fullWebAccess ?? input.policyContext?.fullWebAccess,
     ...overrides,
   };
-  // Last, so no override can drop the chat agent's limits.
-  return withTurnAgentLimits(context, input);
+  // Last, so no override can drop the chat agent's limits or change whose notes it uses.
+  return withTurnNoteOwner(withTurnAgentLimits(context, input), input);
 }
 
 export class ChatTurnAgentRunner {

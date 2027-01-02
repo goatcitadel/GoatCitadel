@@ -119,6 +119,7 @@ export type * from "./ui-change-risk.js";
 export * from "./agents.js";
 export * from "./agent-specialist.js";
 export * from "./agent-access.js";
+export * from "./agent-notes.js";
 export * from "./agent-appearance.js";
 export * from "./agent-model.js";
 export * from "./agent-config.js";

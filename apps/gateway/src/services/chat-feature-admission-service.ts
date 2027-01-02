@@ -182,6 +182,13 @@ function listSkippedSkills(
   ].slice(0, 64);
 }
 
+/** Tells an agent that has its own notes what they are for. Its tool list can still leave the tools out. */
+export function renderOwnNotes({ agent, agentTest }: ChatTurnFeatureReferences): string | undefined {
+  return agent?.limits?.memory === "own" && !agentTest
+    ? "You have your own notes. Only you can read them, and you don't use GoatCitadel's shared memory. If you have memory.search, look there when earlier work may matter. If you have memory.write, save a note there when the user asks you to remember something."
+    : undefined;
+}
+
 /** Tells the model what it went without, so it can say so instead of pretending. */
 export function renderSkippedSkills(references: ChatTurnFeatureReferences): string | undefined {
   if (!references.skippedSkills?.length) return undefined;
@@ -524,5 +531,5 @@ export async function renderTurnSkillInstructions(
   ...args: Parameters<typeof renderAdmittedSkillInstructions>
 ): Promise<string | undefined> {
   const loaded = await renderAdmittedSkillInstructions(...args);
-  return [loaded, renderSkippedSkills(args[1])].filter(Boolean).join("\n\n") || undefined;
+  return [loaded, renderSkippedSkills(args[1]), renderOwnNotes(args[1])].filter(Boolean).join("\n\n") || undefined;
 }

@@ -58,6 +58,7 @@ import type {
   MemoryItemListPage,
   MemoryItemListQuery,
   MemoryLearningInput,
+  AgentNoteRecord,
   MemoryLearningRecord,
   MemoryLearningStalenessIssue,
   MemoryLearningStalenessReport,
@@ -307,6 +308,7 @@ export interface MemoryLifecycleApprovalAuthorityHost {
 
 export interface MemoryLifecycleDependencies {
   readonly noteRepository?: Pick<AsyncStorage["memoryNotes"], "prepareWrite" | "write">;
+  readonly agentNotes?: ConstructorParameters<typeof MemoryCorpusService>[0]["agentNotes"];
   validateQueuedLearningCandidate?(candidate: TraceMemoryCandidateRecord): Promise<boolean>;
   validateConsolidationCandidate?(candidate: TraceMemoryCandidateRecord): Promise<boolean>;
   readonly recallRepository?: Pick<AsyncStorage["memoryRecall"], "searchEligibleCorpus" | "getEligibleSources">;
@@ -464,6 +466,10 @@ export class MemoryLifecycleService {
 
   public writeMemoryTool(request: ToolInvokeRequest, input: Parameters<MemoryCorpusService["writeMemoryTool"]>[1]) {
     return this.corpus.writeMemoryTool(request, input);
+  }
+
+  public writeAgentNoteTool(request: ToolInvokeRequest): Promise<AgentNoteRecord> {
+    return this.corpus.writeAgentNoteTool(request);
   }
 
   public readMemoryTool(request: ToolInvokeRequest): Promise<Record<string, unknown>> {

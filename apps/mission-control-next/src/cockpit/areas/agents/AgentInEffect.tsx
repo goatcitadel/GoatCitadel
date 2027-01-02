@@ -20,6 +20,8 @@ import {
   type SkillState,
 } from "./tool-patterns";
 
+const MEMORY_NOTES = { read_only: "Read only, never saves", own: "Its own notes only", off: "Off" } as const;
+
 /** What the saved agent really gets, as the Gateway resolves it, in this workspace. */
 export function AgentInEffect({
   agent,
@@ -121,7 +123,7 @@ function rowsFor(
       id: "saved-memory",
       label: "What you've saved in memory",
       state: limits?.memory === "off" ? "no" : "yes",
-      note: limits?.memory === "off" ? "Off" : limits?.memory ? "Read only, never saves" : "Same as Chat",
+      note: limits?.memory ? MEMORY_NOTES[limits.memory] : "Same as Chat",
     },
     { id: "run", label: "Limits for each run", state: "yes", note: runLimits.join(", ") || "None of its own" },
   ];
