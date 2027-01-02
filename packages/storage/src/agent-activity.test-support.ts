@@ -8,6 +8,7 @@ import {
   type DelegatedWorkResult,
 } from "@goatcitadel/contracts";
 import { AgentActivityRepository } from "./agent-activity-repo.js";
+import { AgentProfileRepository } from "./agent-profile-repo.js";
 import { AgentExecutionStore } from "./agent-execution-store.js";
 import { AgentTestRepository } from "./agent-test-repo.js";
 import { ChatDelegationRunRepository } from "./chat-delegation-run-repo.js";
@@ -425,6 +426,32 @@ export function agentActivityTests(open: () => DatabaseClient): void {
     assert.throws(() => repo.get(workspaceId, hidden.executionId), /not found/iu);
     assert.throws(() => repo.rate(workspaceId, hidden.executionId, "helpful"), /not found/iu);
     assert.throws(() => repo.rate(workspaceId, shown.executionId, "helpful"), /own page/u);
+  });
+
+  it("names the agent of each of a chat's own messages", () => {
+    const { db, repo, executions, newChat, workspaceId } = setup();
+    const [sessionId, other] = [newChat(), newChat()];
+    const record = (agent: AgentReference, turn: string, origin?: "test", chat = sessionId) =>
+      executions.recordTurn(agent, { workspaceId, sessionId: chat, turnId: `${turn}-${sessionId}` }, origin);
+    // Saved rather than built in: a new database has no rows for the built-in roles.
+    const saved = new AgentProfileRepository(db).create({
+      roleId: `role-${randomUUID().slice(0, 8)}`,
+      name: "Release Checker",
+      title: "Release Checker",
+      summary: "Checks releases.",
+    });
+    record(referenceTo(saved), "one");
+    record({ ...referenceTo(saved), agentId: "deleted-agent" }, "two");
+    record(referenceTo(saved), "three", "test");
+    record(referenceTo(saved), "four", undefined, other);
+
+    assert.deepEqual(
+      repo.listTurnAgents(sessionId).sort((a, b) => a.turnId.localeCompare(b.turnId)),
+      [
+        { turnId: `one-${sessionId}`, agentId: saved.agentId, name: "Release Checker" },
+        { turnId: `two-${sessionId}`, agentId: "deleted-agent" },
+      ],
+    );
   });
 
   it("keeps one rating for a run that has ended", () => {

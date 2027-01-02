@@ -15,6 +15,7 @@ import { TechnicalDetails } from "../../ui/TechnicalDetails";
 import { Button } from "../../ui/Button";
 import { Field } from "../../ui/Field";
 import { Callout } from "../../ui/Callout";
+import { PreferredAgentsField } from "./PreferredAgents";
 import { UnattributedDraftRecovery } from "../work/UnattributedDraftRecovery";
 
 const fields = (project?: ChatProjectRecord) => ({
@@ -22,6 +23,7 @@ const fields = (project?: ChatProjectRecord) => ({
   workspacePath: project?.workspacePath ?? "",
   description: project?.description ?? "",
   color: project?.color ?? "",
+  preferredAgentIds: project?.preferredAgentIds ?? [],
 });
 export function projectDraftKey(input: { citadelId?: string; workspaceId: string; projectId?: string }): string {
   return JSON.stringify([
@@ -98,6 +100,7 @@ export function ProjectEditor({
         workspacePath: submitted.workspacePath.trim(),
         description: submitted.description.trim(),
         color: project ? submitted.color.trim() : submitted.color.trim() || undefined,
+        preferredAgentIds: submitted.preferredAgentIds,
       };
       const result = project
         ? await updateChatProject(project.projectId, { ...input, expectedRevision: draft.baseRevision as number })
@@ -184,6 +187,11 @@ export function ProjectEditor({
           )}
         </Field>
       ))}
+      <PreferredAgentsField
+        value={draft.value.preferredAgentIds}
+        disabled={busy}
+        onChange={(preferredAgentIds) => draft.setValue((current) => ({ ...current, preferredAgentIds }))}
+      />
       <div className="flex flex-wrap gap-2">
         <Button variant="primary" disabled={busy || !available || draft.hasRemoteChanges} onClick={() => void save()}>
           {busy ? "Saving project…" : project ? "Save project" : "Create project"}

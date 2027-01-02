@@ -234,6 +234,7 @@ describe("gateway service host guard", () => {
         ExplicitContextInheritanceStorage &
         Pick<
           Storage,
+          | "agentNotes"
           | "agentProfiles"
           | "chatAttachments"
           | "chatSessionMeta"

@@ -21,7 +21,7 @@ import type { DurableChatTurnExecutionPayload } from "./chat-turn-types.js";
 import { traceSelectionSource } from "./chat-route-resolution.js";
 
 export interface ChatTurnCancellationDeps {
-  storage: Pick<Storage, "agentProfiles" | "chatTurnTraces" | "durableRuns" | "chatSessionPrefs">;
+  storage: Pick<Storage, "agentNotes" | "agentProfiles" | "chatTurnTraces" | "durableRuns" | "chatSessionPrefs">;
   getActiveChatTurnStream(turnId: string): ActiveChatTurnStreamExecution | undefined;
   parseDurableChatTurnPayload(run: DurableRunRecord): DurableChatTurnExecutionPayload | undefined;
   createHydratedChatTurnTrace(turnId: string, trace: ChatTurnTraceRecord): Promise<ChatTurnTraceRecord>;

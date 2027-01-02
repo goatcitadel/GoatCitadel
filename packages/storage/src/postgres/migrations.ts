@@ -15,6 +15,7 @@ import {
   AGENT_PROFILE_MODEL_LIMITS_POSTGRES_SQL,
   AGENT_PROFILE_REVISION_POSTGRES_SQL,
 } from "../agent-profile-revision-schema.js";
+import { AGENT_NOTES_SQL } from "../agent-note-repo.js";
 import { AGENT_ACTIVITY_POSTGRES_SQL, AGENT_RUNTIME_POSTGRES_SQL } from "../agent-execution-store.js";
 import { MANAGED_PROJECT_FILE_SCHEMA_SQL } from "../managed-project-file-schema.js";
 import { MEMORY_CLAIMS_POSTGRES_SQL } from "../memory-claims-schema.js";
@@ -15653,6 +15654,18 @@ ALTER TABLE governed_lifecycle_events
     name: "agent_activity",
     sql: AGENT_ACTIVITY_POSTGRES_SQL,
     integritySha256: "aaffc1da14287fc16a8b18d06d1cba78ee65210201137a02da6aa9ebe542ca97",
+  },
+  {
+    version: 261,
+    name: "chat_project_preferred_agents",
+    sql: "ALTER TABLE chat_projects ADD COLUMN IF NOT EXISTS preferred_agent_ids_json TEXT;",
+    integritySha256: "b35e175b1d19960db2be3e4508a8712fd3c6225706061c24ea2f76edb703e12b",
+  },
+  {
+    version: 262,
+    name: "agent_notes",
+    sql: AGENT_NOTES_SQL,
+    integritySha256: "60067a0e53547c3af489a069b2da39defb67ce0887faf7175d29275af6ee29d8",
   },
 ];
 

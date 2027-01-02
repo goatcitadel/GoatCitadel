@@ -253,6 +253,7 @@ function createHarness(
         incrementGoalTurnsUsed: vi.fn(() => 1),
         patchWithRevision: vi.fn(),
       },
+      agentNotes: { hasUsedNotes: async () => false },
       chatSessionPrefs: {
         get: vi.fn(() => prefs),
         ensure: vi.fn(() => prefs),

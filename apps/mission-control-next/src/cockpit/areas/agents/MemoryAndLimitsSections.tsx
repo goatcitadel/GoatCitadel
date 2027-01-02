@@ -1,10 +1,19 @@
+import type { AgentProfileRecord } from "@goatcitadel/contracts";
+import { AgentNotes } from "./AgentNotes";
 import { Callout } from "../../ui/Callout";
 import { Field } from "../../ui/Field";
 import { cockpitInputClass } from "../../ui/input-class";
 import { fieldError, patchDraft, type EditorSectionProps } from "./editor-section";
 import type { AgentDraft } from "./agent-draft";
 
-export function MemorySection({ draft, onChange, disabled }: EditorSectionProps) {
+export function MemorySection({
+  agent,
+  draft,
+  onChange,
+  disabled,
+  workspaceId,
+}: EditorSectionProps & { agent?: AgentProfileRecord }) {
+  const own = draft.memory === "own";
   return (
     <>
       <Field label="Memory" help="Applies to everything this agent does.">
@@ -18,13 +27,17 @@ export function MemorySection({ draft, onChange, disabled }: EditorSectionProps)
           >
             <option value="">Same as Chat</option>
             <option value="read_only">Read only: can look things up, never saves</option>
+            <option value="own">Its own notes, which only it can read</option>
             <option value="off">Off: doesn&apos;t read or save</option>
           </select>
         )}
       </Field>
       <Callout announce={false}>
-        Memory is shared by every agent in a workspace. A private memory for one agent isn&apos;t available yet.
+        {own
+          ? "This agent doesn't read or save shared memory. It finds a note only in the workspace and project where it made it. What it writes in a chat is part of that chat. When it works for another agent, it can't use its notes."
+          : "Memory is shared by every agent in a workspace, except an agent's own notes."}
       </Callout>
+      {agent ? <AgentNotes agentId={agent.agentId} workspaceId={workspaceId} expected={own} /> : null}
     </>
   );
 }

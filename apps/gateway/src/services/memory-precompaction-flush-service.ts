@@ -53,7 +53,7 @@ export interface PrecompactionFlushSkipTexts {
 export interface MemoryPrecompactionFlushDeps {
   /** Only operator-authored messages of the window; tool, assistant and external text never reach the flush. */
   readWindowOperatorMessages(window: PrecompactionFlushWindow): Promise<OperatorWindowMessage[]>;
-  resolveLearnedMemoryPolicy(sessionId: string): Promise<{ allowWrite: boolean }>;
+  resolveLearnedMemoryPolicy(sessionId: string, messageId?: string): Promise<{ allowWrite: boolean }>;
   readSkipTexts(window: PrecompactionFlushWindow): Promise<PrecompactionFlushSkipTexts>;
   scanContent(
     content: string,
@@ -121,8 +121,15 @@ export class MemoryPrecompactionFlushService {
 
   private async readEligibleMessages(window: PrecompactionFlushWindow): Promise<OperatorWindowMessage[]> {
     if (window.turnIds.length === 0 || !(await this.deps.isEnabled())) return [];
-    if (!(await this.deps.resolveLearnedMemoryPolicy(window.sessionId)).allowWrite) return [];
-    return this.deps.readWindowOperatorMessages(window);
+    const { deps } = this;
+    if (!(await deps.resolveLearnedMemoryPolicy(window.sessionId)).allowWrite) return [];
+    // A chat's own setting can allow learning while one of its messages, or an agent's notes in it, doesn't.
+    const messages: OperatorWindowMessage[] = [];
+    for (const message of await deps.readWindowOperatorMessages(window)) {
+      if ((await deps.resolveLearnedMemoryPolicy(window.sessionId, message.messageId)).allowWrite)
+        messages.push(message);
+    }
+    return messages;
   }
 
   private async flush(window: PrecompactionFlushWindow): Promise<void> {
@@ -332,7 +339,7 @@ export interface MemoryPrecompactionFlushSources {
   readonly recallStorage?: Partial<Pick<AsyncStorage, "chatTurnTraces" | "contextManifests">>;
   readonly learnings?: Pick<AsyncStorage["memoryLearnings"], "readOperatorSource">;
   readonly writeGate?: Pick<MemoryWriteGateService, "evaluate">;
-  resolveLearnedMemoryPolicy(sessionId: string): Promise<{ allowWrite: boolean }>;
+  resolveLearnedMemoryPolicy(sessionId: string, messageId?: string): Promise<{ allowWrite: boolean }>;
   isLearningRecallEnabled?: () => Promise<boolean>;
   registerBackgroundTask?(task: Promise<void>): void;
 }
@@ -364,7 +371,7 @@ export function createMemoryPrecompactionFlush(
   const windowSources: OperatorWindowSources = { traces, learnings, readStoredMessage: host.readStoredMessage };
   return new MemoryPrecompactionFlushService({
     readWindowOperatorMessages: (window) => readOperatorWindowMessages(windowSources, window),
-    resolveLearnedMemoryPolicy: (sessionId) => sources.resolveLearnedMemoryPolicy(sessionId),
+    resolveLearnedMemoryPolicy: (...target) => sources.resolveLearnedMemoryPolicy(...target),
     readSkipTexts: (window) => readPrecompactionSkipTexts(host.reads, contextManifests, window),
     scanContent: host.scanContent,
     writeGate: sources.writeGate,

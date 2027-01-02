@@ -16,6 +16,7 @@ const createProjectSchema = z.object({
   description: z.string().optional(),
   workspacePath: z.string().min(1),
   color: z.string().optional(),
+  preferredAgentIds: z.array(z.string().trim().min(1)).optional(),
 });
 
 const importProjectSchema = z
@@ -53,6 +54,7 @@ const updateProjectSchema = z.object({
   description: z.string().optional(),
   workspacePath: z.string().min(1).optional(),
   color: z.string().optional(),
+  preferredAgentIds: z.array(z.string().trim().min(1)).optional(),
 });
 
 const projectRevisionSchema = z.object({

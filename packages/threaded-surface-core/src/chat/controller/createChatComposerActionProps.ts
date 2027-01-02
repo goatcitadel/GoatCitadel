@@ -159,6 +159,7 @@ export function createChatComposerActionProps({
   | "onSetDeepMode"
   | "onFullWebAccessChange"
   | "onSetThinkingLevel"
+  | "onSetAgent"
   | "onSetSpeedMode"
   | "onSetSubagentPolicy"
   | "onReviewRunDetails"
@@ -282,6 +283,9 @@ export function createChatComposerActionProps({
     },
     onSetThinkingLevel: (level) => {
       if (!blockHistoricalMutation()) requestThreadModelPatch({ thinkingLevel: level });
+    },
+    onSetAgent: (agentId) => {
+      if (!blockHistoricalMutation()) void handlePrefPatch({ agentId });
     },
     onSetSpeedMode: (mode) => {
       if (!blockHistoricalMutation()) void handlePrefPatch({ speedMode: mode });

@@ -122,6 +122,29 @@ describe("matchesToolPattern (grant/allowlist pattern parsing)", () => {
     expect(matchesToolPattern("browser.*.get", "browser.cookies.set")).toBe(false);
   });
 
+  it("finds the ends and the middle of a pattern without letting them overlap", async () => {
+    expect(matchesToolPattern("ab*ba", "aba")).toBe(false);
+    expect(matchesToolPattern("ab*ba", "abba")).toBe(true);
+    expect(matchesToolPattern("*.read", "fs.read")).toBe(true);
+    expect(matchesToolPattern("*.read", "fs.read.all")).toBe(false);
+    expect(matchesToolPattern("*a*b*", "xxbxa")).toBe(false);
+    expect(matchesToolPattern("*a*b*", "xxaxb")).toBe(true);
+    expect(matchesToolPattern("fs.**", "fs.read")).toBe(true);
+    // A star never covers a line break, but one that the pattern itself spells out still matches.
+    expect(matchesToolPattern("fs.*", "fs.\nread")).toBe(false);
+    expect(matchesToolPattern("fs.\n*", "fs.\nread")).toBe(true);
+    expect(matchesToolPattern("*\nread", "fs.\nread")).toBe(true);
+    expect(matchesToolPattern("*.\n*d", "fs.\nre\nd")).toBe(false);
+  });
+
+  it("answers at once for a pattern full of wildcards, which can come from a file", async () => {
+    const name = "e".repeat(400);
+    const started = performance.now();
+    expect(matchesToolPattern(`${"*".repeat(400)}#`, name)).toBe(false);
+    expect(matchesToolPattern(`${"*e".repeat(200)}#`, name)).toBe(false);
+    expect(performance.now() - started).toBeLessThan(1_000);
+  });
+
   it("treats regex metacharacters in the pattern literally, not as regex", async () => {
     // `.` is a literal dot here — it must not match an arbitrary character.
     expect(matchesToolPattern("fs.read", "fsXread")).toBe(false);

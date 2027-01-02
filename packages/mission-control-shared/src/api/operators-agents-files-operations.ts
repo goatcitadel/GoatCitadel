@@ -5,6 +5,7 @@ import type {
   AgentProfileDuplicateInput,
   AgentProfileRecord,
   AgentProfileUpdateInput,
+  AgentNotePage,
   AgentRevisionPage,
   AgentRevisionRecord,
   AgentRuntimePreview,
@@ -53,6 +54,23 @@ export async function fetchAgentRuntimePreview(
   options: { signal?: AbortSignal } = {},
 ): Promise<AgentRuntimePreview> {
   return request<AgentRuntimePreview>(`/api/v1/agents/${encodeURIComponent(agentId)}/effective`, options);
+}
+
+/** What one agent saved for itself in a workspace, newest first, a page at a time. */
+export async function fetchAgentNotes(
+  agentId: string,
+  workspaceId: string,
+  { before, signal }: { before?: string; signal?: AbortSignal } = {},
+): Promise<AgentNotePage> {
+  const query = new URLSearchParams({ workspaceId, ...(before ? { before } : {}) });
+  return request<AgentNotePage>(`/api/v1/agents/${encodeURIComponent(agentId)}/notes?${query}`, { signal });
+}
+
+export async function deleteAgentNote(agentId: string, workspaceId: string, noteId: string): Promise<void> {
+  const query = new URLSearchParams({ workspaceId });
+  await request(`/api/v1/agents/${encodeURIComponent(agentId)}/notes/${encodeURIComponent(noteId)}?${query}`, {
+    method: "DELETE",
+  });
 }
 
 export async function fetchAgentRevisions(

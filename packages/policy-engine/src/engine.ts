@@ -1940,7 +1940,11 @@ export class ToolPolicyEngine {
 
     // The agent's own limits sit under the profile ceiling and work the same way: they remove tools or force a
     // question, and no allow, grant, override or approved run below can lift them.
-    const agentCeiling = evaluateAgentCeiling(request.policyContext?.agentCeiling, toolNames);
+    const agentCeiling = evaluateAgentCeiling(
+      request.policyContext?.agentCeiling,
+      toolNames,
+      request.policyContext?.memoryOwnerAgentId,
+    );
     if (agentCeiling.denied) {
       return withPolicy(deny(riskLevel, agentCeiling.denied.code, agentCeiling.denied.reason));
     }
@@ -4468,6 +4472,9 @@ function parseMemoryWriteBinding(value: unknown): ToolInvokeRequest["memoryWrite
       (!identifier("expectedItemId") || !/^[a-f0-9]{64}$/.test(String(row.expectedSourceHash))))
   )
     return undefined;
+  const agentNote = parseAgentNoteTarget(row.agentNote);
+  // A damaged owner must not turn a private note into a shared memory.
+  if (row.agentNote !== undefined && !agentNote) return undefined;
   return {
     workspaceId: String(row.workspaceId),
     sessionId: String(row.sessionId),
@@ -4478,7 +4485,16 @@ function parseMemoryWriteBinding(value: unknown): ToolInvokeRequest["memoryWrite
     ...(row.expectedItemId
       ? { expectedItemId: String(row.expectedItemId), expectedSourceHash: String(row.expectedSourceHash) }
       : {}),
+    ...(agentNote ? { agentNote } : {}),
   };
+}
+
+function parseAgentNoteTarget(value: unknown): NonNullable<ToolInvokeRequest["memoryWriteBinding"]>["agentNote"] {
+  if (!value || typeof value !== "object") return undefined;
+  const { agentId, projectId } = value as Record<string, unknown>;
+  return typeof agentId === "string" && agentId.trim() && typeof projectId === "string"
+    ? { agentId, projectId }
+    : undefined;
 }
 
 function parseRuntimeSkillApplications(value: unknown): ToolInvokeRequest["runtimeSkillApplications"] {

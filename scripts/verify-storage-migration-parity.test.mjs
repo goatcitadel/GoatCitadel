@@ -1007,45 +1007,49 @@ test("current registries and checked-in manifest cover every migration exactly",
 
   // These reviewed literals are intentionally independent from the generated
   // manifest so an accidental registry-plus-manifest edit cannot self-certify.
-  assert.equal(sqlite.migrations.length, 306);
-  assert.deepEqual([sqlite.firstVersion, sqlite.lastVersion], [1, 306]);
-  assert.equal(postgres.migrations.length, 260);
-  assert.deepEqual([postgres.firstVersion, postgres.lastVersion], [1, 260]);
-  assert.equal(sqlite.migrations.at(-1)?.name, "agent_activity");
-  assert.equal(postgres.migrations.at(-1)?.name, "agent_activity");
-  assert.equal(sqlite.migrations.at(-2)?.name, "agent_tests");
-  assert.equal(postgres.migrations.at(-2)?.name, "agent_tests");
-  assert.equal(sqlite.migrations.at(-3)?.name, "agent_profile_appearance");
-  assert.equal(postgres.migrations.at(-3)?.name, "agent_profile_appearance");
-  assert.equal(sqlite.migrations.at(-4)?.name, "agent_profile_model_limits");
-  assert.equal(postgres.migrations.at(-4)?.name, "agent_profile_model_limits");
-  assert.equal(sqlite.migrations.at(-5)?.name, "agent_profile_access");
-  assert.equal(postgres.migrations.at(-5)?.name, "agent_profile_access");
-  assert.equal(sqlite.migrations.at(-6)?.name, "agent_runtime");
-  assert.equal(postgres.migrations.at(-6)?.name, "agent_runtime");
-  assert.equal(sqlite.migrations.at(-7)?.name, "agent_profile_revisions");
-  assert.equal(postgres.migrations.at(-7)?.name, "agent_profile_revisions");
-  assert.equal(sqlite.migrations.at(-8)?.name, "chat_work_claims");
-  assert.equal(postgres.migrations.at(-8)?.name, "chat_work_claims");
-  assert.equal(sqlite.migrations.at(-9)?.name, "chat_goal_runs");
-  assert.equal(postgres.migrations.at(-9)?.name, "chat_goal_runs");
-  assert.equal(sqlite.migrations.at(-10)?.name, "chat_background_helpers");
-  assert.equal(postgres.migrations.at(-10)?.name, "chat_background_helpers");
-  assert.equal(sqlite.migrations.at(-11)?.name, "memory_recall_word_forms");
-  assert.equal(postgres.migrations.at(-11)?.name, "memory_recall_word_forms");
-  assert.equal(sqlite.migrations.at(-12)?.name, "commitment_settled_delete");
-  assert.equal(postgres.migrations.at(-12)?.name, "commitment_settled_delete");
-  assert.equal(sqlite.migrations.at(-13)?.name, "remembered_approval_grants");
-  assert.equal(postgres.migrations.at(-13)?.name, "governed_lifecycle_requirement_convergence");
-  assert.equal(postgres.migrations.at(-14)?.name, "remembered_approval_grants");
-  assert.equal(sqlite.migrations.at(-14)?.name, "trigger_storage_convergence");
-  assert.equal(postgres.migrations.at(-15)?.name, "trigger_storage_convergence");
-  assert.equal(sqlite.migrations.at(-15)?.name, "trigger_storage");
-  assert.equal(postgres.migrations.at(-16)?.name, "trigger_storage");
-  assert.equal(sqlite.migrations.at(-16)?.name, "chat_stream_sequence_reconcile");
-  assert.equal(postgres.migrations.at(-17)?.name, "chat_stream_sequence_reconcile");
-  assert.equal(sqlite.migrations.at(-17)?.name, "chat_stream_sequence_backfill");
-  assert.equal(postgres.migrations.at(-18)?.name, "chat_stream_sequence_backfill");
+  assert.equal(sqlite.migrations.length, 308);
+  assert.deepEqual([sqlite.firstVersion, sqlite.lastVersion], [1, 308]);
+  assert.equal(postgres.migrations.length, 262);
+  assert.deepEqual([postgres.firstVersion, postgres.lastVersion], [1, 262]);
+  assert.equal(sqlite.migrations.at(-1)?.name, "agent_notes");
+  assert.equal(postgres.migrations.at(-1)?.name, "agent_notes");
+  assert.equal(sqlite.migrations.at(-2)?.name, "chat_project_preferred_agents");
+  assert.equal(postgres.migrations.at(-2)?.name, "chat_project_preferred_agents");
+  assert.equal(sqlite.migrations.at(-3)?.name, "agent_activity");
+  assert.equal(postgres.migrations.at(-3)?.name, "agent_activity");
+  assert.equal(sqlite.migrations.at(-4)?.name, "agent_tests");
+  assert.equal(postgres.migrations.at(-4)?.name, "agent_tests");
+  assert.equal(sqlite.migrations.at(-5)?.name, "agent_profile_appearance");
+  assert.equal(postgres.migrations.at(-5)?.name, "agent_profile_appearance");
+  assert.equal(sqlite.migrations.at(-6)?.name, "agent_profile_model_limits");
+  assert.equal(postgres.migrations.at(-6)?.name, "agent_profile_model_limits");
+  assert.equal(sqlite.migrations.at(-7)?.name, "agent_profile_access");
+  assert.equal(postgres.migrations.at(-7)?.name, "agent_profile_access");
+  assert.equal(sqlite.migrations.at(-8)?.name, "agent_runtime");
+  assert.equal(postgres.migrations.at(-8)?.name, "agent_runtime");
+  assert.equal(sqlite.migrations.at(-9)?.name, "agent_profile_revisions");
+  assert.equal(postgres.migrations.at(-9)?.name, "agent_profile_revisions");
+  assert.equal(sqlite.migrations.at(-10)?.name, "chat_work_claims");
+  assert.equal(postgres.migrations.at(-10)?.name, "chat_work_claims");
+  assert.equal(sqlite.migrations.at(-11)?.name, "chat_goal_runs");
+  assert.equal(postgres.migrations.at(-11)?.name, "chat_goal_runs");
+  assert.equal(sqlite.migrations.at(-12)?.name, "chat_background_helpers");
+  assert.equal(postgres.migrations.at(-12)?.name, "chat_background_helpers");
+  assert.equal(sqlite.migrations.at(-13)?.name, "memory_recall_word_forms");
+  assert.equal(postgres.migrations.at(-13)?.name, "memory_recall_word_forms");
+  assert.equal(sqlite.migrations.at(-14)?.name, "commitment_settled_delete");
+  assert.equal(postgres.migrations.at(-14)?.name, "commitment_settled_delete");
+  assert.equal(sqlite.migrations.at(-15)?.name, "remembered_approval_grants");
+  assert.equal(postgres.migrations.at(-15)?.name, "governed_lifecycle_requirement_convergence");
+  assert.equal(postgres.migrations.at(-16)?.name, "remembered_approval_grants");
+  assert.equal(sqlite.migrations.at(-16)?.name, "trigger_storage_convergence");
+  assert.equal(postgres.migrations.at(-17)?.name, "trigger_storage_convergence");
+  assert.equal(sqlite.migrations.at(-17)?.name, "trigger_storage");
+  assert.equal(postgres.migrations.at(-18)?.name, "trigger_storage");
+  assert.equal(sqlite.migrations.at(-18)?.name, "chat_stream_sequence_reconcile");
+  assert.equal(postgres.migrations.at(-19)?.name, "chat_stream_sequence_reconcile");
+  assert.equal(sqlite.migrations.at(-19)?.name, "chat_stream_sequence_backfill");
+  assert.equal(postgres.migrations.at(-20)?.name, "chat_stream_sequence_backfill");
   assert.equal(sqlite.migrations.find((record) => record.version === 288)?.name, "learning_schema_convergence");
   assert.equal(postgres.migrations.find((record) => record.version === 241)?.name, "learning_schema_convergence");
   assert.equal(sqlite.migrations.find((record) => record.version === 287)?.name, "canonical_memory_note_origins");
@@ -1222,7 +1226,7 @@ test("current registries and checked-in manifest cover every migration exactly",
       157, 158, 159, 160, 161, 162, 163, 164, 165, 166, 167, 168, 169, 170, 171, 172, 173, 174, 175, 176, 177, 178, 179,
       180, 181, 182, 183, 184, 185, 186, 187, 188, 189, 190, 191, 192, 193, 194, 195, 196, 198, 200, 204, 205, 206, 207,
       209, 210, 211, 213, 214, 215, 217, 218, 220, 223, 224, 225, 226, 227, 228, 229, 230, 231, 233, 235, 236, 237, 238,
-      239, 240, 242, 243, 244, 245, 246, 249, 250, 251, 252, 253, 254, 255, 256, 257, 258, 259, 260,
+      239, 240, 242, 243, 244, 245, 246, 249, 250, 251, 252, 253, 254, 255, 256, 257, 258, 259, 260, 262,
     ],
   );
   assert.equal(

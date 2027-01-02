@@ -20,7 +20,7 @@ Suppose an update has to preserve offline data. The same release question should
 ## Edit and delegate
 
 1. In Cockpit, open **Agents**. Search by name or task. Open an agent or choose **New agent**.
-2. A new agent needs a name, a title and a short description. Its permanent ID comes from the name unless you type one under **Search words and ID**. Start from scratch, from a built-in role or with a copy of one of your agents. Starting from a role copies its shipped instructions and switches on no tools or skills. Later changes to the role do not replace the copy.
+2. A new agent needs a name, a title and a short description. Its permanent ID comes from the name unless you type one under **Search words and ID**. [Describe it](#describe-an-agent), start from a [template](#start-from-a-template) or from scratch, copy one of your agents, or [import a file](#move-an-agent-between-installations). Nothing is saved until you choose **Create agent** in the review.
 3. In **Instructions**, fill in all five fields. Give a specific decision or artifact in **What it returns** and describe what to report if evidence or access is missing. **See what the model gets** shows the text a chat adds for this agent.
 4. Choose **Review and save**. The review lists each change and the version it will save. An agent applies across workspaces on this installation. Keep credentials and private data out. The selected provider can receive the instructions and each assigned step retains a copy.
 5. In a Chat with a completed turn, open **Inspect → Conversation → Subagents and coding delegates**. On narrow screens, open **What ran** on a completed turn and select **Conversation**. Supervised delegation and resumable runs must be available. **Manual only** lets you request a plan without receiving automatic suggestions. Choose **Specialist for this plan**, then **Suggest delegation**. The objective comes from the current draft or latest user message. Open **Review specialist instructions** and check the objective and role before choosing **Approve delegation**. **Dismiss plan** cancels the proposal without starting work.
@@ -28,7 +28,60 @@ Suppose an update has to preserve offline data. The same release question should
 
 If the agent is changed somewhere else first, nothing is saved and your draft stays. **Keep my changes** puts the fields you edited on top of the newest version, for you to review again. **Discard my changes** loads the newest version.
 
+## Start from a template
+
+**Agents → Templates** lists ten ways of working: the eight built-in roles, and Code Reviewer and Content Planner. **Use** opens the editor for a new agent with the instructions filled in.
+
+- A template fills in text and an icon. It switches on no tools, skills, accounts or model.
+- Your agent is a copy. Later changes to a built-in role don't replace it.
+- The two extra templates are what is left of eight. The others did no better than Goatherder on its own in a [blind comparison](AGENT_COMPARISON_2027_01.md). It was small, so [test](#test-agents-side-by-side) one on your own work.
+
+## Describe an agent
+
+**New agent → Describe it** sends your description to one model and shows the draft it returns. **Continue with this draft** opens it in the editor. Nothing is saved before the review there.
+
+- It uses your default model unless you choose another. No backup model is tried. The draft names the model that wrote it, and what it cost when that is known.
+- The model gets no tools and no saved memories. Wards on chat models and your daily spending limit apply.
+- The draft is text and an icon. It can't ask for tools, skills or a model.
+- GoatCitadel doesn't save or log the description. The model's provider receives it, so leave out private details. A description that looks as if it holds a credential isn't sent.
+
+## Move an agent between installations
+
+**Export**, in an agent's menu and its editor, saves the last saved version as one JSON file. **Import** on **My Agents** reads one, shows what it holds and opens it in the editor as a new agent.
+
+The file holds the agent's name, title, summary, specialties, aliases, suggested tools, icon, instructions, model, limits and its tool, skill and memory restrictions. It leaves out:
+
+- credentials
+- saved memories
+- tool permissions and approvals
+- activity, feedback and test results
+- earlier versions
+- the composer preset
+- the permission to move work from a local model to a cloud model
+
+It does hold everything you wrote in those settings. Export stops if it finds text that looks like a credential, but that check can miss one. Read the instructions before you share the file.
+
+When you import:
+
+- The Gateway refuses a file over 256 KB, with unknown fields, from a newer format, changed since it was exported, or with text that looks like a credential or tries to get around approvals.
+- The file carries a SHA-256 of its contents. That finds damage and careless edits. It doesn't show who made the file, because anyone can calculate a new one. Import files from people you trust, and read the instructions.
+- Restrictions in a file only narrow what the agent may use. Nothing in it grants, installs or switches on anything.
+- Models, tools and skills that aren't available here are listed. You decide whether to add them or change the agent.
+- The review shows the permanent ID. If it is taken, the agent gets a free one. You can change it before you save.
+- Lists are edited as text with commas. A specialty or alias that itself holds a comma becomes two.
+- **History** marks the first version as **Imported from a file**.
+
+The **Imported** tab is something else: a catalog of agent definitions from a Git repository, which you approve one by one.
+
+| Request | Result |
+| --- | --- |
+| `GET /api/v1/agents/:agentId/export` | The file. |
+| `POST /api/v1/agents/import/review` with `content` | The checked settings, what is missing and a free ID. Saves nothing. |
+| `POST /api/v1/agents/draft` with `description` | A draft from one model call. Saves nothing. |
+
 ## Check whether the roles behave differently
+
+[Specialists compared with a generalist](AGENT_COMPARISON_2027_01.md) has the scores of all eight roles on four assignments, and what the test doesn't show. To check one change yourself:
 
 Use the same model and settings in separate fresh chats. Start each with a neutral turn, then use the picker to delegate this exact text to one role at a time. Keep the tool policy the same. Record the model, role revision and actual reply.
 
@@ -61,15 +114,23 @@ A captured request can show which instructions reached the model. Quality depend
 
 - The **When to use** field helps a person select a role. The existing Chat routing rules supply suggestions. Editing that field does not train a router. A named request such as “Ask QA to check the coder's patch” can prompt for confirmation when **Ask before delegating** is enabled. Chat proposes explicitly named roles in order. Its inferred suggestions for an active turn are limited to three. Use the picker for a custom role. Aliases and search tags do not dispatch work.
 - The picker sends a role ID, agent ID and revision. The Gateway loads the active profile and rejects a stale selection. The worker receives only its own instructions. A new plan sees subsequent edits. Admitted work resumes from its immutable step snapshot, even after a profile edit. Older steps without a specialty remain unchanged.
-- Profile instructions guide behavior. Tool suggestions and the **Limits** field confer no permissions. The Gateway still owns tool policy, path access, cost limits and approvals. A profile can [limit](#limit-what-an-agent-may-use) tools, skills and memory, and can name [a model and run limits](#choose-an-agents-model-and-run-limits). It does not enable skills, create private memory or turn a review request into a technical write lock.
+- Profile instructions guide behavior. Tool suggestions and the **Limits** field confer no permissions. The Gateway still owns tool policy, path access, cost limits and approvals. A profile can [limit](#limit-what-an-agent-may-use) tools, skills and memory, and can name [a model and run limits](#choose-an-agents-model-and-run-limits). It does not enable skills or turn a review request into a technical write lock.
 - Unconfigured role labels, ordinary replies in a chat without an agent, read-only workspace exploration and automatic fan-out keep their respective execution paths. Composer presets and the workspace's imported catalog have separate controls.
 
 ## Use an agent in a chat
 
-A chat can use one saved agent. The model then gets the agent's name, title, summary and instructions with every message, beside the workspace guidance and the default personality. There is no picker for this yet. Read the chat's current `revision` with `GET /api/v1/chat/sessions/:sessionId/prefs`, then send:
+A chat can use one saved agent. The model then gets the agent's name, title, summary and instructions with every message, beside the workspace guidance and the default personality.
+
+Open **+** beside the draft box, or **Options** on a phone, and choose **Choose an agent**. The agent shows beside the model, or above the draft box on a phone; select it to change it. Your next message uses it. A reply in progress keeps the agent it started with. The conversation says where the agent changed. A conversation with someone in a messaging app can't use an agent.
+
+To list a project's best agents first, open the project, choose **Edit project** and add them under **Preferred agents**. That only changes the order. Nobody starts work from it.
+
+A skill's or tool group's panel in **Capabilities** names the agents whose own settings name that skill or limit that group.
 
 | Request | Result |
 | --- | --- |
+| `GET /api/v1/chat/sessions/:sessionId/prefs` | The chat's settings, with the `revision` the next request needs. |
+| `POST /api/v1/chat/projects` or `PATCH /api/v1/chat/projects/:projectId` with `preferredAgentIds` | The project's preferred agents, in order. An empty list clears them. |
 | `PATCH /api/v1/chat/sessions/:sessionId/prefs` with `agentId` and `expectedRevision` | The chat uses that agent from its next message. Send `null` to stop using one. |
 | `GET /api/v1/agents/:agentId/effective` | The exact text a chat would send now, the version it comes from, and which saved settings aren't used and why. |
 
@@ -104,7 +165,7 @@ An agent can carry limits in `access`. Send it when you create an agent or chang
 | `tools.alwaysAsk` | Asks for approval each time, even where a grant or approval mode would skip it. The three project file tools can't ask, so deny them instead. |
 | `skills.mode` | `only` loads no skill outside `ids`. Use exact skill IDs. |
 | `skills.always` | Loads these skills for every message, when they fit and are switched on. |
-| `memory` | `read_only` saves nothing from the agent's messages. `off` doesn't read GoatCitadel's memory either. |
+| `memory` | `read_only` saves nothing from the agent's messages. `off` doesn't read GoatCitadel's memory either. `own` gives the agent [its own notes](#give-an-agent-its-own-notes) instead. |
 
 - A limit only removes access or asks for approval. Your settings, tool rules and approvals still apply.
 - Workers that the chat starts keep these limits and add those of their own agent.
@@ -116,11 +177,42 @@ An agent can carry limits in `access`. Send it when you create an agent or chang
 What the limits don't cover:
 
 - `memory` is about GoatCitadel's own memory. A file, shell or connected tool can still reach a memory file or another store, unless you block it too.
-- `off` also removes the tools that search earlier messages, including this chat's own.
+- `off` and `own` also remove the tools that search earlier messages, including this chat's own.
 - The skill list controls loading. It doesn't stop a file tool from reading a skill's folder.
 - Allowing `browser.errand`, `desktop.errand` or `mcp.invoke` allows whatever that tool can do.
 - A side chat starts without an agent, so it starts without these limits.
 - A chat's reply that uses a worker's answer is the chat's own message, so the chat's memory setting applies to it.
+
+## Give an agent its own notes
+
+In the agent's editor, open **Memory** and choose **Its own notes**, or send `"memory": "own"` in `access`. The agent then keeps notes that only it can read. It neither reads nor adds to the memory your other chats share, and nothing is learned from its messages.
+
+Ask the agent in Chat to remember something. Saving follows the same rules as shared memory: your message has to ask for it, approvals apply, and text that looks like a password or key is refused. The agent looks in its notes when it uses `memory.search` or `memory.read`.
+
+A note belongs to one agent, one workspace and one project. A note saved in a project is found only in that project, and one saved outside projects is found only outside them.
+
+The chat where an agent used its notes now contains them, so GoatCitadel treats that chat, its side chats, its copies and the chats of workers it starts differently:
+
+- Other chats can't find it when they search earlier conversations.
+- Nothing is learned from it, and no agent can save to shared memory from it, even after you choose another agent or none.
+- Another agent can't save its own notes from it.
+- **Save as skill** and `/learn` still work there, because you choose what to share. Read the draft first: a skill is for every agent.
+
+You can always read everything. **Memory** in the agent's editor lists its notes with the project, the chat and the date of each, and you can delete one there. Deleting a chat keeps the notes saved in it. Archiving an agent keeps its notes; deleting the agent deletes them.
+
+| Request | Result |
+| --- | --- |
+| `GET /api/v1/agents/:agentId/notes?workspaceId=&before=` | A page of the agent's notes in that workspace, newest first. Send `nextBefore` back as `before` for older ones. |
+| `DELETE /api/v1/agents/:agentId/notes/:noteId?workspaceId=` | Deletes one note. |
+
+Limits:
+
+- Only your own chats have them. An agent that works as a delegated worker, in a test, in a Code Mode run or in scheduled work has no notes there, and no shared memory either.
+- What the agent writes in a chat is part of that chat. You, and any agent you choose there later, can read it.
+- Files and knowledge documents the agent saves are not notes. Block those tools too if they should stay private.
+- Notes are found by their words, not by meaning.
+- A note can have up to 65,536 characters, and one search returns no more than that in all.
+- Exporting an agent leaves its notes out. A backup of GoatCitadel includes them.
 
 ## Choose an agent's model and run limits
 

@@ -6,6 +6,26 @@ const TOOLS_WITHOUT_APPROVAL = ["project.files.list", "project.files.read", "pro
 /** The settings are kept with every message the agent answers, beside evidence that shares one 64 KiB limit. */
 const MAX_ACCESS_CHARS = 16_000;
 
+/**
+ * A list of allowed tools always keeps these: a turn needs them to find its tools, read its own context, ask the user
+ * and return a result. None of them reaches outside the turn. `chat.tool_batch` runs other tools, each checked itself.
+ */
+export const TOOLS_EVERY_AGENT_KEEPS: readonly string[] = [
+  "capabilities.search",
+  "capabilities.describe",
+  "capabilities.explain",
+  "skills.read",
+  "tool_artifact.read",
+  "user_input.request",
+  "submit_work_result",
+  "time.now",
+  "context.list",
+  "context.grep",
+  "context.query",
+  "context.read_range",
+  "chat.tool_batch",
+];
+
 const entry = z.string().trim().min(1).max(200);
 const uniqueList = z.array(entry).transform((values) => [...new Set(values)]);
 
@@ -54,8 +74,11 @@ const skillAccessSchema = z
     }
   });
 
-/** `read_only` saves nothing from the agent's messages. `off` doesn't read GoatCitadel's memory either. */
-export const AgentMemoryAccessSchema = z.enum(["read_only", "off"]);
+/**
+ * `read_only` saves nothing from the agent's messages. `off` doesn't read GoatCitadel's memory either. `own` is `off`
+ * for GoatCitadel's memory, and gives the agent notes that only it can read.
+ */
+export const AgentMemoryAccessSchema = z.enum(["read_only", "own", "off"]);
 
 /**
  * What an agent may use. Each part only narrows what the workspace, the chat and tool policy already allow, and a

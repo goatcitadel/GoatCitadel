@@ -386,6 +386,7 @@ export async function forkChatSessionFromTurn(
       } = sourcePrefs;
       await deps.storage.chatSessionPrefs.patch(created.sessionId, prefs, createdAt);
     }
+    await deps.storage.agentNotes.copyChatMarks(sessionId, created.sessionId);
     const sourceProject = await deps.storage.chatSessionProjects.get(sessionId);
     if (sourceProject) {
       await deps.storage.chatSessionProjects.assign(created.sessionId, sourceProject.projectId, createdAt);
@@ -397,6 +398,9 @@ export async function forkChatSessionFromTurn(
         attachment.createdAt,
       );
     }
+    const sourceAgents = new Map(
+      (await deps.storage.agentActivity.listTurnAgents(sessionId)).map(({ turnId: id, ...agent }) => [id, agent]),
+    );
     for (const trace of path) {
       const copiedTurnId = turnIdMap.get(trace.turnId)!;
       const copyMessage = async (sourceMessageId: string | undefined): Promise<string | undefined> => {
@@ -435,6 +439,7 @@ export async function forkChatSessionFromTurn(
           sourceTurnId: trace.turnId,
           sourceTraceHash,
           importedAt: createdAt,
+          agent: sourceAgents.get(trace.turnId) ?? (trace.routing.forkImport ? trace.routing.forkImport.agent : null),
           durableRunId: trace.durable?.runId,
           toolRunHashes: trace.toolRuns.map((run) => sha256(stableJson(run))),
           approvalHashes: (await deps.storage.chatInlineApprovals.listByTurn(trace.turnId)).map((approval) =>

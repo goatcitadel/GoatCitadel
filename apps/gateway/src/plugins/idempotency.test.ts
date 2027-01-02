@@ -482,6 +482,28 @@ describe("idempotencyHeaderPlugin", () => {
     }
   });
 
+  it("keeps no fingerprint of an agent's description or of an agent file", async () => {
+    const built = await buildApp((fastify) => {
+      fastify.post("/api/v1/agents/draft", async () => ({ ok: true }));
+      fastify.post("/api/v1/agents/import/review", async () => ({ ok: true }));
+    });
+    const claim = vi.spyOn(built.store, "claim");
+    const post = (url: string, key: string, payload: object) =>
+      built.app.inject({ method: "POST", url, headers: { "Idempotency-Key": key }, payload });
+    try {
+      await post("/api/v1/agents/draft", "draft-1", { description: "Keep my recipes." });
+      await post("/api/v1/agents/draft", "draft-2", { description: "Plan my move." });
+      // The same attempt doesn't pay for a second draft.
+      expect((await post("/api/v1/agents/draft", "draft-1", { description: "Keep my recipes." })).statusCode).toBe(409);
+      await post("/api/v1/agents/import/review", "review-1", { content: "{}" });
+      const hashes = claim.mock.calls.map(([input]) => input.payloadHash);
+      expect(hashes).toHaveLength(3);
+      expect(new Set(hashes).size).toBe(1);
+    } finally {
+      await built.app.close();
+    }
+  });
+
   it("binds secure configuration retries without durably hashing the credential body", async () => {
     let handlerCalls = 0;
     const built = await buildApp((fastify) => {

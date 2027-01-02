@@ -54,6 +54,7 @@ const presetDefaultsSchema = z.object({
 });
 
 const createSchema = z.object({
+  imported: z.literal(true).optional(),
   specialist: AgentSpecialistSchema.optional(),
   access: AgentAccessSchema.optional(),
   model: AgentModelSchema.optional(),
@@ -94,6 +95,15 @@ const revisionParamsSchema = z.object({
   agentId: z.string().min(1),
   revision: z.coerce.number().int().positive(),
 });
+
+// The Gateway's own rule for a workspace ID, so a bad one is a 400 here.
+const noteQuerySchema = z.strictObject({
+  workspaceId: z
+    .string()
+    .trim()
+    .regex(/^[a-zA-Z0-9._-]{1,80}$/),
+});
+const notesQuerySchema = noteQuerySchema.extend({ before: z.string().min(1).max(200).optional() });
 
 const revisionListQuerySchema = z.object({
   limit: z.coerce.number().int().positive().max(200).default(50),
@@ -257,6 +267,31 @@ export const agentsRoutes: FastifyPluginAsync = async (fastify) => {
       return reply.send(
         await fastify.services.agents.previewAgentRuntime((request.params as { agentId: string }).agentId),
       );
+    } catch (error) {
+      return sendRouteError(reply, error, request.log);
+    }
+  });
+
+  fastify.get("/api/v1/agents/:agentId/notes", async (request, reply) => {
+    const { agentId } = request.params as { agentId: string };
+    const query = notesQuerySchema.safeParse(request.query);
+    if (!query.success) return reply.code(400).send({ error: query.error.flatten() });
+    try {
+      return reply.send(
+        await fastify.services.agents.listAgentNotes(query.data.workspaceId, agentId, query.data.before),
+      );
+    } catch (error) {
+      return sendRouteError(reply, error, request.log);
+    }
+  });
+
+  fastify.delete("/api/v1/agents/:agentId/notes/:noteId", async (request, reply) => {
+    const { agentId, noteId } = request.params as { agentId: string; noteId: string };
+    const query = noteQuerySchema.safeParse(request.query);
+    if (!query.success) return reply.code(400).send({ error: query.error.flatten() });
+    try {
+      await fastify.services.agents.deleteAgentNote(query.data.workspaceId, agentId, noteId);
+      return reply.send({ deleted: true, noteId });
     } catch (error) {
       return sendRouteError(reply, error, request.log);
     }

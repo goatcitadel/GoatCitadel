@@ -1,6 +1,7 @@
 /* eslint-disable max-lines -- This established owner exceeds the line limit; decomposition belongs in a separate behavior-preserving tranche. */
 import { randomUUID } from "node:crypto";
 
+import { AGENT_NOTE_CHATS_SQL } from "./agent-note-repo.js";
 import type { DatabaseClient } from "./db.js";
 import type {
   ChatInputPart,
@@ -71,6 +72,8 @@ export interface SearchMessagesOptions {
   sessionId?: string;
   /** Exclude a session from workspace search before ranking and limiting hits. */
   excludeSessionId?: string;
+  /** Leave out every chat that holds an agent's own notes, except this one, before limiting hits. */
+  withoutAgentNotesFor?: string;
   /** Include sessions hidden from history. Defaults to false. */
   includeHidden?: boolean;
   /** Maximum number of ranked hits to return (clamped to [1, 50]). */
@@ -450,14 +453,22 @@ export class ChatMessageRepository {
     const sessionId = options.sessionId?.trim();
     const excludeSessionId = options.excludeSessionId?.trim();
     const includeHidden = options.includeHidden === true ? 1 : 0;
+    const notes = [options.withoutAgentNotesFor ? 1 : 0, options.withoutAgentNotesFor ?? ""];
 
     const rows = sessionId
       ? toSearchRows(this.searchScopedStmt.all(matchExpression, workspaceId, includeHidden, sessionId, limit))
       : excludeSessionId
         ? toSearchRows(
-            this.searchOtherSessionsStmt.all(matchExpression, workspaceId, includeHidden, excludeSessionId, limit),
+            this.searchOtherSessionsStmt.all(
+              matchExpression,
+              workspaceId,
+              includeHidden,
+              excludeSessionId,
+              ...notes,
+              limit,
+            ),
           )
-        : toSearchRows(this.searchStmt.all(matchExpression, workspaceId, includeHidden, limit));
+        : toSearchRows(this.searchStmt.all(matchExpression, workspaceId, includeHidden, ...notes, limit));
 
     return rows
       .filter(
@@ -1396,7 +1407,7 @@ function extractSearchTokens(rawQuery: string): string[] | null {
 function buildSearchSql(dialect: DatabaseClient["dialect"], scoped: boolean, excludeSession = false): string {
   const sessionFilter = scoped
     ? " AND m.session_id = ?"
-    : ` AND (meta.origin IS NULL OR meta.origin = 'operator')${excludeSession ? " AND m.session_id <> ?" : ""}`;
+    : ` AND (meta.origin IS NULL OR meta.origin = 'operator')${excludeSession ? " AND m.session_id <> ?" : ""} AND (? = 0 OR m.session_id = ? OR m.session_id NOT IN (${AGENT_NOTE_CHATS_SQL}))`;
   if (dialect === "postgres") {
     return `
       WITH search_query AS (

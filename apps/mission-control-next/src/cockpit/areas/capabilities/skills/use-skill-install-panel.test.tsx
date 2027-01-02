@@ -26,6 +26,10 @@ const prefs = vi.hoisted(() => ({
   activeWorkspaceId: "ws-1",
   showTechnicalDetails: false,
 }));
+vi.mock("@goatcitadel/mission-control-shared/api/operators-agents-files", async (original) => ({
+  ...(await original<object>()),
+  fetchAgents: async () => ({ items: [] }),
+}));
 vi.mock("@goatcitadel/mission-control-shared/state/ui-preferences", () => ({ useUiPreferences: () => prefs }));
 const api = vi.hoisted(() => ({
   fetchCapabilitySkills: vi.fn(),

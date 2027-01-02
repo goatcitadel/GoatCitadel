@@ -5,6 +5,7 @@ import { QueryClient, QueryClientProvider } from "@tanstack/react-query";
 import { beforeEach, afterEach, expect, it, vi } from "vitest";
 import type { ChatProjectRecord } from "@goatcitadel/contracts";
 import { PROJECT_WORKSPACE_PATH_RULE } from "@goatcitadel/contracts";
+import { agentRecord } from "../agents/agents.test-support";
 import { ChatProjects } from "./ChatProjects";
 import { CockpitNavigationProvider } from "../../app/CockpitNavigationProvider";
 import { commitCockpitNavigation } from "../../app/cockpit-history";
@@ -67,6 +68,11 @@ vi.mock("../../ui/ClassicOwnerLink", () => ({
 vi.mock("../../../shell-preference", async (original) => ({
   ...(await original<typeof import("../../../shell-preference")>()),
   switchShell: vi.fn(),
+}));
+const agentsApi = vi.hoisted(() => ({ fetchAgents: vi.fn(async () => ({ items: [] as unknown[] })) }));
+vi.mock("@goatcitadel/mission-control-shared/api/operators-agents-files", async (original) => ({
+  ...(await original<object>()),
+  ...agentsApi,
 }));
 let root: Root, host: HTMLDivElement, client: QueryClient;
 let records: ChatProjectRecord[];
@@ -233,6 +239,7 @@ it("reads only the scoped canonical list, creates all public fields, and opens t
     workspacePath: "projects/new",
     description: "Preserved context",
     color: "blue",
+    preferredAgentIds: [],
   });
   expect(window.location.pathname).toBe("/chat/projects/created");
   expect(host.textContent).toContain("New Alpha");
@@ -514,6 +521,37 @@ it("never shows a raw workspace id in the project review or editor when the name
   await click("Archive project");
   expect(document.body.textContent).toContain("Review Project Alpha in this workspace.");
   expect(document.querySelector("[role=dialog]")?.textContent).not.toContain("workspace-a");
+});
+
+it("names a project's preferred agents, and saves the list as it was put in order", async () => {
+  agentsApi.fetchAgents.mockResolvedValue({
+    items: [
+      agentRecord({ agentId: "qa", name: "QA" }),
+      agentRecord({ agentId: "writer", name: "Writer" }),
+      agentRecord({ agentId: "old", name: "Old", lifecycleStatus: "archived" }),
+    ],
+  });
+  records = [project({ preferredAgentIds: ["qa", "gone"] })];
+  window.history.replaceState(null, "", "/chat/projects/project-a");
+  await render();
+  expect(host.textContent).toContain("Preferred agents: QA, An agent you deleted");
+  await click("Edit project");
+  const labelled = (label: string) => host.querySelector<HTMLButtonElement>(`button[aria-label="${label}"]`)!;
+  const add = [...host.querySelectorAll("select")].find((node) => node.textContent?.includes("Add an agent"))!;
+  // Neither an agent that is listed already nor an archived one is offered.
+  expect([...add.options].map((option) => option.textContent)).toEqual(["Add an agent", "Writer"]);
+  await act(async () => {
+    add.value = "writer";
+    add.dispatchEvent(new Event("change", { bubbles: true }));
+  });
+  expect(labelled("Move QA up").disabled).toBe(true);
+  await act(async () => labelled("Remove An agent you deleted").click());
+  await act(async () => labelled("Move Writer up").click());
+  await click("Save project");
+  expect(api.update).toHaveBeenCalledWith(
+    "project-a",
+    expect.objectContaining({ preferredAgentIds: ["writer", "qa"], expectedRevision: 2 }),
+  );
 });
 
 it("names the workspace in the project editor", async () => {

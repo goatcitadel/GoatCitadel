@@ -25,6 +25,7 @@ interface ChatProjectCreateInput {
   description?: string;
   workspacePath: string;
   color?: string;
+  preferredAgentIds?: string[];
 }
 
 interface ChatProjectUpdateInput {
@@ -34,6 +35,7 @@ interface ChatProjectUpdateInput {
   description?: string;
   workspacePath?: string;
   color?: string;
+  preferredAgentIds?: string[];
 }
 
 export interface ChatProjectsRoutePort {

@@ -233,6 +233,13 @@ const TOOL_PROTOCOL_RETRY_NORMALIZED = 1;
 const TOOL_PROTOCOL_RETRY_MINIMAL_THINKING = 2;
 const OLLAMA_LOOPBACK_FIRST_CHUNK_TIMEOUT_MS = 270_000;
 
+/** What diagnostics keep of a failure. A provider can quote the private description that an agent is drafted from. */
+function describeDiagnosticFailure(error: Error | undefined, { utilityKind }: ModelUsageAttributionContext) {
+  return error && utilityKind === "agent_draft"
+    ? "The model's own message is left out, because it can quote private text."
+    : error?.message;
+}
+
 export async function createChatCompletion(
   host: LlmCompletionHost,
   request: ChatCompletionRequest,
@@ -243,6 +250,7 @@ export async function createChatCompletion(
     operationId: attributionInput.operationId?.trim() || `completion:${randomUUID()}`,
     dispatchGeneration: attributionInput.dispatchGeneration?.trim() || randomUUID(),
   };
+  const describeFailure = (error: Error | undefined) => describeDiagnosticFailure(error, attributionInput);
   const completionDeadline = createChatCompletionDeadline(request.timeoutMs);
   host.recordDevDiagnostic({
     level: "debug",
@@ -508,11 +516,11 @@ export async function createChatCompletion(
           runtimeStatus: "degraded",
           runtimeError: {
             name: lastError.name,
-            message: lastError.message,
+            message: describeFailure(lastError) ?? "",
             retryable: shouldRetryTransientProviderError(lastError) || shouldRetryToolProtocolError(lastError),
           },
           context: {
-            error: lastError.message,
+            error: describeFailure(lastError),
             retryIndex: index,
             transientRetryIndex,
             remainingBudgetMs: getRemainingChatCompletionBudgetMs(completionDeadline),
@@ -649,7 +657,7 @@ export async function createChatCompletion(
             runtimeKind: "model.call",
             runtimeStatus: "degraded",
             context: {
-              reason: lastError?.message,
+              reason: describeFailure(lastError),
             },
           });
           routing.fallbackUsed = true;
@@ -733,12 +741,12 @@ export async function createChatCompletion(
       runtimeError: finalError
         ? {
             name: finalError.name,
-            message: finalError.message,
+            message: describeFailure(finalError) ?? "",
             retryable: false,
           }
         : undefined,
       context: {
-        error: finalError?.message,
+        error: describeFailure(finalError),
         retryCooldownExhausted: Boolean(lastError && finalError !== lastError),
         remainingBudgetMs: getRemainingChatCompletionBudgetMs(completionDeadline),
         emittedOutput: false,
@@ -755,7 +763,7 @@ export async function createChatCompletion(
       lastAttemptRuntimeTarget(),
       completionStartedAt,
       completedAt,
-      finalError?.message,
+      describeFailure(finalError),
     );
     throw attachChatCompletionFailureContext(finalError ?? new Error("chat completion failed"), {
       deadlineAtMs: completionDeadline,

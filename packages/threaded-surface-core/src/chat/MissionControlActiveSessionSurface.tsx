@@ -321,6 +321,8 @@ export interface MissionControlActiveSessionSurfaceProps {
   capabilityProfileInspection: ChatCapabilityProfileInspection;
   selectedSessionId: string | null;
   currentWebMode: ChatWebMode;
+  /** The saved agent the next message uses. */
+  currentAgentId?: string;
   currentReviewDepth: ChatOrchestrationReviewDepth;
   modelCouncilEnabled?: boolean;
   /** Effective rollout availability for arming Council on the next send (`chatFeatureAvailability.modelCouncil`). */
@@ -371,6 +373,8 @@ export interface MissionControlActiveSessionSurfaceProps {
   onSetDeepMode: () => void;
   onFullWebAccessChange: (value: boolean) => void;
   onSetThinkingLevel: (level: ChatThinkingLevel) => void;
+  /** Chooses the agent for the next message, or none with `null`. A reply in progress keeps its own. */
+  onSetAgent?: (agentId: string | null) => void;
   onSetSpeedMode: (mode: "standard" | "fast") => void;
   onSetSubagentPolicy: (policy: "off" | "ask_when_useful" | "auto_when_useful") => void;
   onReviewRunDetails: () => void;

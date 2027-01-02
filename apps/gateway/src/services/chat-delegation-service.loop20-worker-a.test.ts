@@ -486,6 +486,7 @@ function createHarness(options: { prefs?: ChatSessionPrefsRecord; projectId?: st
       updateTaskSubagent: vi.fn(),
     },
     storage: {
+      agentNotes: { copyChatMarks: vi.fn(async () => undefined) },
       chatFanoutInvocations: {
         get: vi.fn((invocationId: string) => {
           const invocation = fanoutInvocations.get(invocationId);

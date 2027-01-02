@@ -53,6 +53,8 @@ export interface AgentDraft {
   costUsd: string;
   minutes: string;
   toolCalls: string;
+  /** Started from a file. Only the first version's history shows it. */
+  imported?: true;
 }
 
 /** The settings of an agent as one version keeps them, which is also what the review compares. */

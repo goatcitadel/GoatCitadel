@@ -238,6 +238,7 @@ export async function createChatProject(input: {
   description?: string;
   workspacePath: string;
   color?: string;
+  preferredAgentIds?: string[];
 }): Promise<ChatProjectRecord> {
   return request<ChatProjectRecord>("/api/v1/chat/projects", {
     method: "POST",
@@ -270,6 +271,7 @@ export async function updateChatProject(
     description?: string;
     workspacePath?: string;
     color?: string;
+    preferredAgentIds?: string[];
   },
 ): Promise<ChatProjectRecord> {
   return request<ChatProjectRecord>(`/api/v1/chat/projects/${encodeURIComponent(projectId)}`, {

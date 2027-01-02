@@ -1,11 +1,12 @@
 import {
   TOOL_GROUPS,
+  TOOLS_EVERY_AGENT_KEEPS,
   type AgentTestLevel,
   type AgentToolCeiling,
   type AgentToolCeilingLayer,
   type ChatSessionPrefsPatch,
 } from "@goatcitadel/contracts";
-import { ceilingOf, TOOLS_EVERY_AGENT_KEEPS } from "./agent-access-runtime.js";
+import { ceilingOf } from "./agent-access-runtime.js";
 
 /** Only tools that look things up. Connected services are left out, because nothing here knows what they change. */
 const READ_TOOLS: readonly string[] = [

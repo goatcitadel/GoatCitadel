@@ -5,6 +5,7 @@ import { Popover, PopoverContent, PopoverTrigger } from "../../ui/Popover";
 import { WEB_MODES } from "./chat-composer-web-modes";
 import { DeferredChatLeaf } from "./DeferredChatLeaves";
 import { ChatModelOptionsButton, type ModelOptionsRequest } from "./ChatModelOptionsButton";
+import { ChatAgentChipSlot } from "./ChatAgentSlots";
 import { ChatSourcesChip } from "./ChatSourcesChip";
 import type { ComposerSources } from "./ChatComposerTools";
 import type { ComposerProps } from "./ChatTextComposer.types";
@@ -41,6 +42,7 @@ export function ChatComposerMenus({
         scopeKey={props.selectedSessionId ?? ""}
         requestRef={modelOptionsRequest}
       />
+      <ChatAgentChipSlot props={props} />
       {props.externalSourceControls?.attachments.length ? (
         <ChatSourcesChip
           controls={props.externalSourceControls}

@@ -58,6 +58,30 @@ function createListRowsRepo(rows: unknown): ChatProjectRepository {
 }
 
 describe("ChatProjectRepository", () => {
+  it("keeps a project's preferred agents in order, until they are cleared", () => {
+    const { db, repo } = createStore();
+    const created = repo.create({
+      name: "Site",
+      workspacePath: "site",
+      preferredAgentIds: [" qa ", "coder", "qa", ""],
+    });
+    assert.deepEqual(created.preferredAgentIds, ["qa", "coder"]);
+
+    const renamed = repo.updateWithRevision(created.projectId, { name: "Shop" }, created.revision);
+    assert.deepEqual(renamed.preferredAgentIds, ["qa", "coder"]);
+    const same = repo.updateWithRevision(created.projectId, { preferredAgentIds: ["qa", "coder"] }, renamed.revision);
+    assert.equal(same.revision, renamed.revision);
+    const reordered = repo.updateWithRevision(created.projectId, { preferredAgentIds: ["coder", "qa"] }, same.revision);
+    assert.deepEqual([reordered.preferredAgentIds, reordered.revision], [["coder", "qa"], same.revision + 1]);
+
+    const cleared = repo.updateWithRevision(created.projectId, { preferredAgentIds: [] }, reordered.revision);
+    assert.equal(cleared.preferredAgentIds, undefined);
+    for (const damaged of ["{", '{"a":1}', "[1]"]) {
+      db.prepare("UPDATE chat_projects SET preferred_agent_ids_json = ?").run(damaged);
+      assert.equal(repo.get(created.projectId).preferredAgentIds, undefined);
+    }
+  });
+
   it("creates, lists, updates, archives, restores, and deletes projects", () => {
     const { repo } = createStore();
     const defaultProject = repo.create(

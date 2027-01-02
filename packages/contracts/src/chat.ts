@@ -163,6 +163,8 @@ export interface ChatProjectRecord {
   description?: string;
   workspacePath: string;
   color?: string;
+  /** Agents to offer first in this project, in order. One may have been deleted since. They start nothing. */
+  preferredAgentIds?: string[];
   lifecycleStatus: ChatProjectLifecycleStatus;
   archivedAt?: string;
   createdAt: string;
@@ -2065,6 +2067,8 @@ export interface ChatTurnTraceRecord {
       durableRunId?: string;
       toolRunHashes: string[];
       approvalHashes: string[];
+      /** The agent that answered the original message, or null for none. Missing on copies made before this was kept. */
+      agent?: ChatTurnAgent | null;
     };
     runVariables?: import("./run-variables.js").RunVariableEvidence;
   };
@@ -2642,6 +2646,17 @@ export interface ChatThreadTurnRecord {
    * Both cap it with `capChatTurnReasoning` (tail kept, head-truncation marker).
    */
   thinking?: string;
+  /**
+   * The saved agent this message was admitted with, or `null` for none. Absent when the conversation never used one
+   * and while a message's record isn't loaded yet.
+   */
+  agent?: ChatTurnAgent | null;
+}
+
+export interface ChatTurnAgent {
+  agentId: string;
+  /** Its name now. Absent once the agent is deleted. */
+  name?: string;
 }
 
 /**

@@ -77,6 +77,7 @@ function createWiredFlush(
   options: {
     reads?: Partial<MemoryPrecompactionFlushReads>;
     manifests?: Record<string, { sessionId: string; entries: ManifestEntry[] }>;
+    policy?: (sessionId: string, messageId?: string) => Promise<{ allowWrite: boolean }>;
   } = {},
 ) {
   const tasks: Promise<void>[] = [];
@@ -110,7 +111,7 @@ function createWiredFlush(
         },
       },
       learnings: { readOperatorSource: vi.fn(async () => ({ sourceHash: sha256(BRITISH) })) },
-      resolveLearnedMemoryPolicy: vi.fn(async () => ({ allowWrite: true })),
+      resolveLearnedMemoryPolicy: options.policy ?? vi.fn(async () => ({ allowWrite: true })),
       isLearningRecallEnabled: vi.fn(async () => true),
       registerBackgroundTask: vi.fn((task: Promise<void>) => {
         tasks.push(task);
@@ -135,6 +136,12 @@ function createWiredFlush(
 }
 
 describe("MemoryPrecompactionFlushService", () => {
+  it("learns nothing from a message that may not be saved, in a chat that otherwise allows it", async () => {
+    const { propose, run } = createWiredFlush({ policy: async (_, messageId) => ({ allowWrite: !messageId }) });
+    await run();
+    expect(propose).not.toHaveBeenCalled();
+  });
+
   it("gives later corrections and reusable lessons room before applying the shared cap", async () => {
     const correction = "Use the staging database instead of production for smoke tests.";
     const mistake = "The import failed because we skipped schema validation.";

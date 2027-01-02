@@ -8,6 +8,8 @@ import {
 import { formatMoney, plural } from "@goatcitadel/mission-control-shared/content/format";
 import { AGENT_SECTIONS, UNREADABLE, type AgentSectionId, type AgentSettings } from "./agent-draft";
 
+const MEMORY_LABELS = { read_only: "Read only", own: "Its own notes", off: "Off" } as const;
+
 /** One setting in words. A list compares entry by entry, text as a whole. */
 export interface AgentFact {
   id: string;
@@ -90,7 +92,7 @@ export function describeSettings(
   add("tools", "deny", "Tools it may never use", tools?.deny.map(toolLabel));
   add("tools", "ask", "Asks you every time", tools?.alwaysAsk.map(toolLabel));
   add("tools", "defaultTools", "Suggested tools, a note for people", settings.defaultTools);
-  add("memory", "memory", "Memory", memory && (memory === "off" ? "Off" : "Read only"));
+  add("memory", "memory", "Memory", memory && MEMORY_LABELS[memory]);
   const { costUsd, minutes, toolCalls } = settings.limits ?? {};
   add("limits", "costUsd", "Cost for each run", costUsd === undefined ? undefined : formatMoney(costUsd));
   add("limits", "minutes", "Time for each run", minutes === undefined ? undefined : plural(minutes, "minute"));

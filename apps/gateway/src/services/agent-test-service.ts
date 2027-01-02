@@ -35,6 +35,7 @@ import { logger } from "@goatcitadel/gateway-core";
 import type { AsyncStorage, StoredAgentTestResult, StoredAgentTestRun } from "@goatcitadel/storage";
 import {
   readChatModelDefaults,
+  readModelRefusal,
   usesLocalProvider,
   withAgentModel,
   withCheckedProviders,
@@ -217,9 +218,8 @@ export class AgentTestService {
         try {
           return await this.host.complete(request, attribution);
         } catch (error) {
-          // A refusal by a Ward arrives wrapped, and says what to do.
-          const refusal = error instanceof Error && isGoatError(error.cause) ? error.cause : error;
-          if (isGoatError(refusal)) throw refusal;
+          const refusal = readModelRefusal(error);
+          if (refusal) throw refusal;
           log.warn("a model could not give its opinion of a test", { runId, error: messageOf(error) });
           throw new ExternalServiceError("The model didn't answer. Try again, or choose another model.");
         }

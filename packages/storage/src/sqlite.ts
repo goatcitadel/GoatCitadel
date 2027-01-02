@@ -3,6 +3,7 @@ import { CHAT_APPROVAL_MODE_SCHEMA_SQL } from "./chat-approval-mode-schema.js";
 import { createChatGoalRunSchema } from "./chat-goal-run-schema.js";
 import { createChatWorkClaimSchema } from "./chat-work-claim-schema.js";
 import { AGENT_PROFILE_REVISION_SQLITE_SQL } from "./agent-profile-revision-schema.js";
+import { AGENT_NOTES_SQL } from "./agent-note-repo.js";
 import { createAgentTestSchema } from "./agent-test-schema.js";
 import {
   AGENT_ACTIVITY_COLUMNS,
@@ -7703,6 +7704,20 @@ const SCHEMA_MIGRATION_GROUPS: SqliteMigrationGroup[] = [
             addColumnIfMissingIfTableExists(db, "agent_executions", column, "TEXT");
           }
           db.exec(AGENT_ACTIVITY_INDEX_SQL);
+        },
+      },
+      {
+        version: 307,
+        name: "chat_project_preferred_agents",
+        up: (db) => {
+          addColumnIfMissingIfTableExists(db, "chat_projects", "preferred_agent_ids_json", "TEXT");
+        },
+      },
+      {
+        version: 308,
+        name: "agent_notes",
+        up: (db) => {
+          db.exec(AGENT_NOTES_SQL);
         },
       },
     ],

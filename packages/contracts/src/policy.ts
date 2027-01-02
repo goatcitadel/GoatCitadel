@@ -322,6 +322,8 @@ export interface ToolPolicyActorContext {
   sourceTrustLevel?: "untrusted_external";
   /** Server-stamped agent tool limits that can only narrow tool access. Never accepted from a client. */
   agentCeiling?: AgentToolCeiling;
+  /** Server-stamped from the admitted turn: the agent whose own notes this turn may use. Never accepted from a client. */
+  memoryOwnerAgentId?: string;
   operatorId?: string;
   authActorId?: string;
   authActorSource?: "none" | "token" | "basic" | "loopback" | "sse" | "device" | "companion" | "a2a_peer" | "mesh_node";
@@ -449,6 +451,8 @@ export interface MemoryToolWriteBinding {
   upsertKey: string;
   expectedItemId?: string;
   expectedSourceHash?: string;
+  /** Saves to this agent's own notes instead of shared memory. `projectId` is empty outside every project. */
+  agentNote?: { agentId: string; projectId: string };
 }
 
 export interface ToolInvokeRequest {

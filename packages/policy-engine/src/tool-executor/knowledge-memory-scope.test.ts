@@ -175,6 +175,7 @@ describe("governed memory tool reads", () => {
         },
         { workspaceId: "workspace-B", sessionId: "foreign-chat", messageId: "m2", sequence: 5, content: "foreign" },
         { workspaceId: "workspace-A", sessionId: "private-chat", messageId: "m3", sequence: 6, content: "current" },
+        { workspaceId: "workspace-A", sessionId: "chat-with-notes", messageId: "m4", sequence: 7, content: "a note" },
       ]);
     const result = await executeKnowledgeTool(
       request("session.search", { query: "Juniper Atlas parcels", scope: "prior" }),
@@ -183,6 +184,7 @@ describe("governed memory tool reads", () => {
         sessions: { getBySessionId: vi.fn(async () => ({ kind: "dm" })) },
         chatSessionMeta: { get: vi.fn(async () => ({ workspaceId: "workspace-A", includeInHistory: true })) },
         chatMessages: { searchMessages },
+        agentNotes: { hasUsedNotes: vi.fn(async (sessionId: string) => sessionId === "chat-with-notes") },
       } as never,
       {} as never,
     );

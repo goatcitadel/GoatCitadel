@@ -2,6 +2,7 @@ import {
   agentMemoryAccess,
   combineAgentToolCeilings,
   TOOL_GROUPS,
+  TOOLS_EVERY_AGENT_KEEPS,
   type AgentAccess,
   type AgentReference,
   type AgentRunLimits,
@@ -12,26 +13,6 @@ import {
   type ChatTurnMemoryMode,
   type ToolPolicyActorContext,
 } from "@goatcitadel/contracts";
-
-/**
- * A list of allowed tools always keeps these: a turn needs them to find its tools, read its own context, ask the user
- * and return a result. None of them reaches outside the turn. `chat.tool_batch` runs other tools, each checked itself.
- */
-export const TOOLS_EVERY_AGENT_KEEPS: readonly string[] = [
-  "capabilities.search",
-  "capabilities.describe",
-  "capabilities.explain",
-  "skills.read",
-  "tool_artifact.read",
-  "user_input.request",
-  "submit_work_result",
-  "time.now",
-  "context.list",
-  "context.grep",
-  "context.query",
-  "context.read_range",
-  "chat.tool_batch",
-];
 
 /** One agent's saved limits in the form the Gateway enforces. Undefined when they limit nothing. */
 export function agentLimitsLayer(
@@ -47,6 +28,7 @@ export function agentLimitsLayer(
     ...(tools?.alwaysAsk.length ? { alwaysAsk: tools.alwaysAsk } : {}),
     ...(skills?.mode === "only" ? { skills: skills.ids } : {}),
     ...(memory ? { memory } : {}),
+    ...(memory === "own" ? { memoryOwner: agent.agentId } : {}),
     ...(limits ? { run: limits } : {}),
   };
   return Object.keys(layer).length > 0 ? { source: `agent:${agent.agentId}@${agent.revision}`, ...layer } : undefined;
@@ -57,7 +39,7 @@ export function ceilingOf(limits: AgentToolCeilingLayer | undefined): AgentToolC
 }
 
 interface LimitedTurn {
-  featureAdmission?: { references: Pick<ChatTurnFeatureReferences, "agent" | "agentCeiling"> };
+  featureAdmission?: { references: Pick<ChatTurnFeatureReferences, "agent" | "agentCeiling" | "agentTest"> };
 }
 
 /**
@@ -81,6 +63,16 @@ export function withTurnAgentLimits<T extends ToolPolicyActorContext | undefined
   turn: LimitedTurn,
 ): T | ToolPolicyActorContext {
   return withCeiling(policyContext, turnAgentCeiling(policyContext, turn));
+}
+
+/**
+ * Names the agent whose own notes the turn may use, from the admitted turn only. It replaces any name the context came
+ * with, so a worker never gets its parent's. A test of an agent doesn't use its notes.
+ */
+export function withTurnNoteOwner(policyContext: ToolPolicyActorContext, turn: LimitedTurn): ToolPolicyActorContext {
+  const { memoryOwnerAgentId: _inherited, ...rest } = policyContext;
+  const { agent, agentTest } = turn.featureAdmission?.references ?? {};
+  return agent && !agentTest ? { ...rest, memoryOwnerAgentId: agent.agentId } : rest;
 }
 
 export function withCeiling<T extends ToolPolicyActorContext | undefined>(

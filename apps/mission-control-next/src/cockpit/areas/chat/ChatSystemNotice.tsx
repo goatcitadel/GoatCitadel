@@ -20,6 +20,26 @@ export function ChatSystemNotice({ notice }: { notice: ChatThreadSystemNoticeRec
   );
 }
 
+/** What the conversation shows above one message. */
+export function BeforeTurn({
+  notices,
+  agentChange,
+}: {
+  notices?: readonly ChatThreadSystemNoticeRecord[];
+  agentChange?: string;
+}) {
+  return (
+    <>
+      {notices?.map((notice) => (
+        <ChatSystemNotice key={notice.noticeId} notice={notice} />
+      ))}
+      {agentChange ? (
+        <p className="mx-auto w-full max-w-3xl px-3 pt-4 text-center text-xs text-fg-muted sm:px-6">{agentChange}</p>
+      ) : null}
+    </>
+  );
+}
+
 function HelpersNotice({ notice }: { notice: ChatThreadSystemNoticeRecord }) {
   const { content, timestamp } = notice.message;
   const label = HELPERS_HEADING.exec(content)?.[1] ?? "Helpers finished";

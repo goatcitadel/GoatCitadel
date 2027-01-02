@@ -15,6 +15,7 @@ import { afterEach, beforeEach, describe, expect, it, vi } from "vitest";
 import { CockpitNavigationProvider } from "../../../app/CockpitNavigationProvider";
 import { InspectorPanel, InspectorProvider, useInspector } from "../../../app/inspector";
 import { toolListQuery, toolUsageQuery } from "../../../data/capability-tools-query";
+import { agentRecord } from "../../agents/agents.test-support";
 import { connectorIdFromSource, connectorPanelSource } from "../connectors/connector-links";
 import { ToolGroupPanel } from "./ToolGroupPanel";
 import { ToolsTab } from "./ToolsTab";
@@ -65,6 +66,11 @@ vi.mock("../../library/CapabilityPolicyInspector", () => ({
   ),
 }));
 
+const agentsApi = vi.hoisted(() => ({ fetchAgents: vi.fn(async () => ({ items: [] as unknown[] })) }));
+vi.mock("@goatcitadel/mission-control-shared/api/operators-agents-files", async (original) => ({
+  ...(await original<object>()),
+  ...agentsApi,
+}));
 const LIST_KEY = toolListQuery("ws-1").queryKey;
 const USAGE_KEY = toolUsageQuery().queryKey;
 const minutesAgo = (minutes: number) => new Date(Date.now() - minutes * 60_000).toISOString();
@@ -243,6 +249,24 @@ afterEach(() => {
 });
 
 describe("Tool group panel", () => {
+  it("names the agents whose own limits change this group, and links to each", async () => {
+    const limited = { tools: { mode: "inherit" as const, groups: [], names: [], deny: ["fs.delete"], alwaysAsk: [] } };
+    agentsApi.fetchAgents.mockResolvedValue({
+      items: [
+        agentRecord({ agentId: "careful", name: "Careful", access: limited }),
+        agentRecord({ agentId: "free", name: "Free" }),
+        agentRecord({ agentId: "old", name: "Old", access: limited, lifecycleStatus: "archived" }),
+      ],
+    });
+    await renderPanel("files");
+    await settle();
+    const link = [...container.querySelectorAll("a")].find((entry) => entry.textContent === "Careful")!;
+    expect(link.getAttribute("href")).toContain("agentId=careful");
+    expect(link.parentElement!.textContent).toContain("2 of 3 tools");
+    expect(container.textContent).not.toMatch(/Free|Old/u);
+    agentsApi.fetchAgents.mockResolvedValue({ items: [] });
+  });
+
   it("lists each tool with its risk, asks line and last use", async () => {
     await renderPanel(
       "files",

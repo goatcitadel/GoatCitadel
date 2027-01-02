@@ -57,7 +57,7 @@ export type AgentConfig = z.infer<typeof AgentConfigSchema>;
 export type AgentConfigField = Exclude<keyof AgentConfig, "schemaVersion">;
 
 /** `recorded` is a profile as it was found, when its history began or after an older release changed it. */
-export type AgentRevisionSource = "recorded" | "created" | "edited" | "restored" | "duplicated";
+export type AgentRevisionSource = "recorded" | "created" | "edited" | "restored" | "duplicated" | "imported";
 
 export interface AgentRevisionSummary {
   agentId: string;

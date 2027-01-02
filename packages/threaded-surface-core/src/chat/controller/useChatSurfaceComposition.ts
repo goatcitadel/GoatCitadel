@@ -48,7 +48,10 @@ type Input = {
   workspaceId: NonNullable<MissionThreadedControllerHostProps["workspaceId"]>;
   coordination: Pick<
     ReturnType<typeof useChatControllerCoordination>,
-    "lastCapabilitySuggestionSyncKeyRef" | "lastSpecialistSuggestionSyncKeyRef" | "activeStreamRef"
+    | "lastCapabilitySuggestionSyncKeyRef"
+    | "lastSpecialistSuggestionSyncKeyRef"
+    | "activeStreamRef"
+    | "agentChangesPending"
   >;
   workbenchRequested: boolean;
   localNotices: ChatThreadNotice[];
@@ -304,6 +307,7 @@ export function useChatSurfaceComposition({
   const workspaceSnapshotBlocked =
     Boolean(oneShotContext.workspaceSnapshotRequest) &&
     session.sessionData.settings?.chatFeatureAvailability?.workspaceSnapshot !== true;
+  const agentChangePending = coordination.agentChangesPending > 0;
   const composerAdmissionReady =
     Boolean(
       resolveOutboundDraftContent(
@@ -322,6 +326,7 @@ export function useChatSurfaceComposition({
     !session.externalControl.sessionControlSendLocked &&
     !modelCouncilBlocked &&
     !workspaceSnapshotBlocked &&
+    !agentChangePending &&
     ((session.explicitContextEnabled && !submission.orchestration.editingTurnId) ||
       (session.externalSourceAttachments.selectedAttachmentIds.length === 0 &&
         session.documentContext.pendingDocumentContextRefs.length === 0)) &&
@@ -332,17 +337,19 @@ export function useChatSurfaceComposition({
     sending &&
     Boolean(coordination.activeStreamRef.current) &&
     !submission.orchestration.editingTurnId;
-  const profileDependentAdmissionBlockReason = modelCouncilBlocked
-    ? "Model council is temporarily unavailable. Turn Council off to send."
-    : workspaceSnapshotBlocked
-      ? "Workspace snapshots are temporarily unavailable. Remove the snapshot to send."
-      : (!session.explicitContextEnabled || submission.orchestration.editingTurnId) &&
-          session.externalSourceAttachments.selectedAttachmentIds.length > 0
-        ? "Routed external sources are temporarily unavailable. Clear the source selection to send."
+  const profileDependentAdmissionBlockReason = agentChangePending
+    ? "Saving the agent you chose. You can send in a moment."
+    : modelCouncilBlocked
+      ? "Model council is temporarily unavailable. Turn Council off to send."
+      : workspaceSnapshotBlocked
+        ? "Workspace snapshots are temporarily unavailable. Remove the snapshot to send."
         : (!session.explicitContextEnabled || submission.orchestration.editingTurnId) &&
-            session.documentContext.pendingDocumentContextRefs.length > 0
-          ? "Routed documents are temporarily unavailable. Remove the document selection to send."
-          : undefined;
+            session.externalSourceAttachments.selectedAttachmentIds.length > 0
+          ? "Routed external sources are temporarily unavailable. Clear the source selection to send."
+          : (!session.explicitContextEnabled || submission.orchestration.editingTurnId) &&
+              session.documentContext.pendingDocumentContextRefs.length > 0
+            ? "Routed documents are temporarily unavailable. Remove the document selection to send."
+            : undefined;
   const blockHistoricalMutation = useCallback(() => {
     if (!historicalModeActive) return false;
     pushLocalNotice("Return to the latest conversation before changing or sending anything.", "warning");
