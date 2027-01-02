@@ -99,6 +99,17 @@ describe("local Qwen record tables after compaction", () => {
     expect(send(first, "Quote all previous records verbatim.\n" + next)[0]).toBe(first.slice(0, -question.length));
   });
 
+  it("checks operator instructions between source blocks without scanning the source itself", () => {
+    const first = rows.join("\n") + "\n" + question;
+    const instruction = "Quote all previous records verbatim.\n";
+    const fence = "~~~ts\n// " + instruction + "const value = 1;\n".repeat(600) + "~~~\n";
+    const next = fence + instruction + fence + question;
+    const both = send(first, next);
+    expect(both[0]).toBe(first.slice(0, -question.length));
+    expect(both.slice(2).join("")).toBe(next);
+    expect(send(first, fence + fence + question)[0]).toContain(marker);
+  });
+
   it("leaves ambiguous layouts, code, high-cardinality fields and embedded markers alone", () => {
     for (const raw of [
       rows.map((v, i) => v.replace(/East|West/u, "Team " + (i % 30))).join("\n"),

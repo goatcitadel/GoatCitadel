@@ -71,6 +71,31 @@ export function checkInputLimits(fn: FunctionDeclaration, rule: InputLimits): "m
   return mismatch ? "mismatched" : "matched";
 }
 
+// Limit the saved-scale repair to an input cost. An alias, comparison,
+// assignment or second declaration makes the binding ambiguous.
+export function usedOnlyAsDeduction(body: Node, name: Node): boolean {
+  if (!ast.isIdentifier(name)) return false;
+  const pending: Node[] = [body];
+  let found = false;
+  while (pending.length) {
+    const node = pending.pop()!;
+    if (node !== name && ast.isIdentifier(node) && node.text === name.text) {
+      const parent = node.parent;
+      if (
+        !ast.isBinaryExpression(parent) ||
+        parent.operatorToken.kind !== SyntaxKind.MinusToken ||
+        parent.right !== node
+      )
+        return false;
+      found = true;
+    }
+    node.forEachChild((child) => {
+      pending.push(child);
+    });
+  }
+  return found;
+}
+
 // Only remove a simple output term from a subtraction rooted in the
 // exclusive input limit. Preserve the strict decrement and all other
 // operands. The caller rechecks the whole function after any edit.

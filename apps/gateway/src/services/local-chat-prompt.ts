@@ -42,15 +42,11 @@ export function orderLocalChatMessages(messages: ChatCompletionRequest["messages
       typeof m.content === "string" &&
       m.content.startsWith(CONVERSATION_SUMMARY_HEADER + "\n<<conversation-summary "),
   );
-  // Both the preamble and the question can refer to earlier rows. Ignore
-  // identifiers inside the new data itself.
+  // Operator text may precede, separate or follow pasted blocks.
   const current = splitQwenPaste(active, compacted);
   const question = current?.parts.at(-1)?.content ?? active.content;
   const packHistory =
-    compacted &&
-    typeof question === "string" &&
-    !needsOriginalRows(question) &&
-    !needsOriginalRows(current?.preamble ?? "");
+    compacted && typeof question === "string" && !needsOriginalRows(question) && !current?.referencesRows;
   return ordered.flatMap((m) => (m === active ? current : splitQwenPaste(m, packHistory))?.parts ?? [m]);
 }
 
@@ -88,7 +84,7 @@ function orderTurnInstructions(messages: ChatCompletionRequest["messages"]) {
 function splitQwenPaste(
   message: ChatCompletionRequest["messages"][number],
   compacted: boolean,
-): { parts: Messages; preamble: string } | undefined {
+): { parts: Messages; referencesRows: boolean } | undefined {
   const { content } = message;
   if (
     message.role !== "user" ||
@@ -109,7 +105,7 @@ function splitQwenPaste(
   const lastBlock = blocks.at(-1);
   if (lastBlock && lastBlock.end <= cut && !content.slice(lastBlock.end, cut).trim()) {
     return {
-      preamble: content.slice(0, blocks[0]!.start),
+      referencesRows: blocks.some((block, i) => needsOriginalRows(content.slice(blocks[i - 1]?.end ?? 0, block.start))),
       parts: [
         { role: "user", content: content.slice(0, cut) },
         { role: "user", content: tail },
@@ -128,7 +124,7 @@ function splitQwenPaste(
   const body = content.slice(0, cut);
   const packed = compacted ? compactLocalRecordTables(body, runs, tail) : body;
   return {
-    preamble: body.slice(0, runs.keys().next().value),
+    referencesRows: needsOriginalRows(body.slice(0, runs.keys().next().value)),
     parts: [
       { role: "user", content: packed },
       { role: "user", content: tail },

@@ -4,7 +4,12 @@ import type { ChatCompletionRequest, ChatTurnCompletionRecord } from "@goatcitad
 import { CONVERSATION_SUMMARY_HEADER } from "./chat-compaction.js";
 import { isLocalQwenModel } from "./local-chat-prompt.js";
 import { foldArithmeticExample, readArithmeticExample, type ArithmeticExample } from "./local-code-example.js";
-import { checkInputLimits, readInputLimits, repeatedReservation } from "./local-code-input-limits.js";
+import {
+  checkInputLimits,
+  readInputLimits,
+  repeatedReservation,
+  usedOnlyAsDeduction,
+} from "./local-code-input-limits.js";
 
 type Messages = ChatCompletionRequest["messages"];
 type Receipt = NonNullable<ChatTurnCompletionRecord["codeVerification"]>;
@@ -57,7 +62,26 @@ function readClampRule(rules: string, fields: string[]) {
     if (fields.some((name) => name !== introduction[1] && rest.has(name))) return;
     field = introduction[1]!;
   }
+  // A later instruction can supersede a clamp without using the word
+  // "clamp". Leave ambiguous changes to review, including implicit reversals.
+  const later = rules.slice(rule.index + rule[0].length);
+  for (const clause of later.split(/(?<=[.!?;])\s+|\n/u)) {
+    if (
+      /\b(?:instead|replace|supersede|ignore|discard|remove|cancel|override|forget|no longer|cap|floor|ceiling|at most|at least|upper bound|lower bound)\b/iu.test(
+        clause,
+      )
+    )
+      return;
+    if (/^(?:for example|example:)\s/iu.test(clause) && readArithmeticExample(clause)) continue;
+    if (clause.toLowerCase().split(/\W+/u).includes(field.toLowerCase())) return;
+  }
   return { field, bound, method: floor ? ("max" as const) : ("min" as const) };
+}
+
+function matchesExample(actual: number | null, expected: number | null): boolean {
+  if (actual === expected) return true;
+  if (actual === null || expected === null || Number.isInteger(actual) || Number.isInteger(expected)) return false;
+  return Math.abs(actual - expected) <= 4 * Number.EPSILON * Math.max(Math.abs(actual), Math.abs(expected));
 }
 
 // Use only context already admitted to this request. Don't fetch the source
@@ -229,6 +253,7 @@ async function inspectTypeScript(contract: Contract, answer: string): Promise<Ca
   // cumulative helper must not silently lose a previously handled input.
   const fields = new Set<string>();
   const pending: import("typescript-7/ast").Node[] = [fn.body];
+  const body = fn.body;
   const parameter = fn.parameters[0]!.name;
   const clamp = contract.clamp;
   const limits = contract.limits;
@@ -237,19 +262,41 @@ async function inspectTypeScript(contract: Contract, answer: string): Promise<Ca
   // A min/max in a guard can be deliberately opposite to the returned clamp.
   // Follow value-producing expressions only, never a condition or comparison.
   function isClampValue(node: import("typescript-7/ast").Node): boolean {
+    let scaled = false;
     while (node.parent) {
       const parent = node.parent;
-      if (ast.isReturnStatement(parent) || ast.isVariableDeclaration(parent)) return true;
+      if (ast.isReturnStatement(parent)) return !scaled;
+      // A saved min/max may feed a guard. Only consider a rounded scale
+      // when the repaired function must pass both independent checks.
+      if (ast.isVariableDeclaration(parent))
+        return (
+          scaled &&
+          ast.isCallExpression(node) &&
+          !!limits &&
+          !!contract.example &&
+          usedOnlyAsDeduction(body, parent.name)
+        );
       if (ast.isBinaryExpression(parent)) {
-        switch (parent.operatorToken.kind) {
-          case SyntaxKind.PlusToken:
-          case SyntaxKind.MinusToken:
-          case SyntaxKind.AsteriskToken:
-          case SyntaxKind.SlashToken:
-            break;
-          default:
-            return false;
-        }
+        const other = parent.left === node ? parent.right : parent.left;
+        // Only an independent addend may accompany a returned clamp.
+        if (parent.operatorToken.kind === SyntaxKind.PlusToken)
+          return (
+            !scaled &&
+            ast.isReturnStatement(parent.parent) &&
+            !!clamp &&
+            !source.slice(other.pos, other.end).split(/\W+/u).includes(clamp.field)
+          );
+        if (
+          scaled ||
+          parent.operatorToken.kind !== SyntaxKind.AsteriskToken ||
+          !limits ||
+          !ast.isPropertyAccessExpression(other) ||
+          other.name.text !== limits.used ||
+          !ast.isIdentifier(other.expression) ||
+          other.expression.text !== inputName
+        )
+          return false;
+        scaled = true;
       } else if (ast.isConditionalExpression(parent)) {
         if (parent.condition === node) return false;
       } else if (ast.isCallExpression(parent)) {
@@ -337,7 +384,12 @@ async function inspectTypeScript(contract: Contract, answer: string): Promise<Ca
   let example: Receipt["example"];
   if (contract.example && !syntax.length) {
     const result = foldArithmeticExample(fn, contract.example);
-    example = result === undefined ? "unsupported" : result === contract.example.expected ? "matched" : "mismatched";
+    example =
+      result === undefined
+        ? "unsupported"
+        : matchesExample(result, contract.example.expected)
+          ? "matched"
+          : "mismatched";
     if (example === "mismatched")
       problems.push("The supplied example gives " + result + " instead of " + contract.example.expected + ".");
   }

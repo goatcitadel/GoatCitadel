@@ -164,6 +164,57 @@ describe("local TypeScript answer verification", () => {
     expect(result.receipt.staticClamp).toBe("max");
   });
 
+  it.each([
+    "Instead, cap price at 5; replace the earlier lower bound.",
+    "Price must be at most 5.",
+    "Ignore the previous floor.",
+  ])("does not enforce an obsolete floor after: %s", async (replacement) => {
+    const question = [type, replacement, ask].join("\n");
+    const req = request(question);
+    req.messages.unshift({ role: "user", content: "Clamp price below 5 up to 5." });
+    const draft = block("if (x.price === null) return null; return Math.min(x.price, 5);");
+    const result = await verifyLocalCode(localCodeContract(req, question)!, draft, vi.fn());
+    expect(result.answer).toBe(draft);
+    expect(result.receipt.staticClamp).toBeUndefined();
+  });
+
+  it.each([
+    "return x.price + 5 - Math.min(x.price, 5);",
+    "return x.price + 5 + Math.min(x.price, 5) * -1;",
+    "const low = Math.min(x.price, 5); if (low < 5) return 5; return x.price;",
+    "return Math.min(x.price, 5) === 5 ? x.price : 5;",
+  ])("preserves a bound used as an intermediate value: %s", async (body) => {
+    const question = [type, "Clamp price below 5 up to 5.", ask].join("\n");
+    const draft = block("if (x.price === null) return null; " + body);
+    const propose = vi.fn();
+    const result = await verifyLocalCode(localCodeContract(request(question), question)!, draft, propose);
+    expect(result.answer).toBe(draft);
+    expect(result.receipt.correction).toBe("not_needed");
+    expect(propose).not.toHaveBeenCalled();
+  });
+
+  it("accepts decimal rounding without requesting a hard-coded replacement", async () => {
+    const question = [type, "Multiply price by three. For example price 1.1 should give 3.3.", ask].join("\n");
+    const draft = block("if (x.price === null) return null; return x.price * 3;");
+    const propose = vi.fn(async () => block("return 3.3;"));
+    const result = await verifyLocalCode(localCodeContract(request(question), question)!, draft, propose);
+    expect(result.answer).toBe(draft);
+    expect(result.receipt.example).toBe("matched");
+    expect(propose).not.toHaveBeenCalled();
+  });
+
+  it.each([
+    ["3.30001", "3.3"],
+    ["0.00000000000000001", "0.00000000000000002"],
+    ["9007199254740990", "9007199254740991"],
+    ["null", "0"],
+  ])("distinguishes %s from %s in examples", async (actual, expected) => {
+    const question = [type, "For example price 1 should give " + expected + ".", ask].join("\n");
+    const draft = block("return " + actual + ";");
+    const result = await verifyLocalCode(localCodeContract(request(question), question)!, draft, vi.fn());
+    expect(result.receipt.example).toBe("mismatched");
+  });
+
   it("leaves uncertain edits to the private review and never accepts a failing example", async () => {
     const rule = "Clamp price below 5 up to 5.";
     const body = "if (x.price === null) return null; return Math.min(x.price, 5);";

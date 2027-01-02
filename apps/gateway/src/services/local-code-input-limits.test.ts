@@ -128,21 +128,26 @@ describe("independent strict input and overall capacity bounds", () => {
       expect(read(rule).limits).toBeUndefined();
     }
   });
+  const scaled = direct
+    .replace(
+      "let left",
+      "const scaled = Math.ceil(x.used * (x.rate === undefined ? 1 : Math.min(1, x.rate)));\nlet left",
+    )
+    .replaceAll("- x.used", "- scaled");
+  const scaleRule = read(
+    "Keep input strictly below cutoff. Clamp rate below 1 up to 1.",
+    "For example total 50, hold 3, used 4, rate 2 and cutoff 20 should give 11.",
+  );
+
+  it("avoids changing a scaled value that is also used in a guard", async () => {
+    const draft = scaled.replace("let left", "if (scaled < 0) return 0;\nlet left");
+    const result = await verifyLocalCode(scaleRule, draft, vi.fn());
+    expect(result.answer).toBe(draft);
+    expect(result.receipt.staticClamp).toBeUndefined();
+  });
+
   it("can validate a clamp and a repeated output charge in one inspection pass", async () => {
-    const scaled = direct
-      .replace(
-        "let left",
-        "const scaled = Math.ceil(x.used * (x.rate === undefined ? 1 : Math.min(1, x.rate)));\nlet left",
-      )
-      .replaceAll("- x.used", "- scaled");
-    const result = await verifyLocalCode(
-      read(
-        "Keep input strictly below cutoff. Clamp rate below 1 up to 1.",
-        "For example total 50, hold 3, used 4, rate 2 and cutoff 20 should give 11.",
-      ),
-      scaled,
-      vi.fn(),
-    );
+    const result = await verifyLocalCode(scaleRule, scaled, vi.fn());
     expect(result.receipt).toMatchObject({
       correction: "applied",
       staticInputLimit: true,
