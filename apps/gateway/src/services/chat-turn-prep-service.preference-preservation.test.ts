@@ -147,6 +147,45 @@ describe("Chat send preparation preserves operator preferences", () => {
     });
   });
 
+  it.each([true, false])(
+    "retains the normal Qwen prompt only for source on the selected path (selected=%s)",
+    async (selected) => {
+      const { storage, host, userMessage } = await createFixture();
+      await storage.chatSessionMeta.patch(SESSION_ID, { origin: "operator" });
+      await storage.chatSessionPrefs.patch(SESSION_ID, {
+        model: "Qwen4-35B-A3B",
+        providerId: "llamacpp",
+        toolAutonomy: "safe_auto",
+      });
+      userMessage.content = "Hello!";
+      host.isFeatureEnabled = async (name) => name !== "coworkRuntimeQualityV1Disabled";
+      const loadState = host.loadChatTurnSessionState;
+      host.loadChatTurnSessionState = async (...args) => {
+        const state = await loadState(...args);
+        const source = {
+          ...userMessage,
+          messageId: "source",
+          content: "```ts\n" + "export const a = 1;\n".repeat(1500) + "```",
+        };
+        state.messagesById.set(source.messageId, source);
+        state.turnLineageById.set("source-turn", { turnId: "source-turn" });
+        state.tracesById.set("source-turn", { userMessageId: source.messageId } as never);
+        state.activeLeafTurnId = selected ? "source-turn" : "other-branch";
+        return state;
+      };
+      const catalog = vi.fn(async () => ({ toolNames: [] }));
+      host.resolveBasePromptCapabilityCatalog = catalog;
+      const prepared = await prepareAgentChatTurn(
+        host,
+        SESSION_ID,
+        { content: userMessage.content },
+        { branchKind: "append", existingUserMessage: userMessage, ingestUserMessage: false, turnId: "follow-up" },
+      );
+      expect(catalog).toHaveBeenCalledTimes(selected ? 1 : 0);
+      expect(prepared.effectiveToolAutonomy).toBe("manual");
+    },
+  );
+
   it("keeps the chat's agent for a small local model, which otherwise gets the compact prompt", async () => {
     const { storage, host, userMessage } = await createFixture();
     const agent = BUILTIN_AGENT_PROFILES[0]!;

@@ -947,13 +947,14 @@ describe("Postgres migration ledger compatibility", () => {
     // v257 adds the model an agent prefers and its run limits (two columns).
     // v258 adds the icon and color of an agent profile (one column).
     // v259 adds agent tests: saved ones, runs, results and scores (four tables, 37 columns, five indexes).
+    // v260 adds a person's rating of an agent's run, and the order its activity is read in (four columns, one index).
     // Keep independent drift tripwires for the complete current shape.
     assert.equal(manifest.tables.length, 394);
     assert.equal(
       manifest.tables.reduce((count, table) => count + table.columns.length, 0),
-      5_348,
+      5_352,
     );
-    assert.equal(manifest.indexes.length, 805);
+    assert.equal(manifest.indexes.length, 806);
     assert.deepEqual(
       manifest.tables
         .find((table) => table.name === "model_comparison_execution_claims")
@@ -1186,7 +1187,7 @@ describe("Postgres migration ledger compatibility", () => {
   it("covers every canonical IF NOT EXISTS table and index and fails closed on catalog issues", () => {
     const manifest = buildPostgresSchemaShapeManifest(POSTGRES_MIGRATIONS);
     assert.equal(manifest.tables.length, 394);
-    assert.equal(manifest.indexes.length, 822);
+    assert.equal(manifest.indexes.length, 823);
     assert.equal(
       manifest.tables.every((table) => table.columns.length > 0),
       true,

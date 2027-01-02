@@ -1,6 +1,8 @@
 import { createHash } from "node:crypto";
 import type { ChatCompactionStateRecord, ChatMessageRecord } from "@goatcitadel/contracts";
 import { createHelperResultPlacer } from "./chat-background-helper-message.js";
+import { hasLargeRepeatedPaste } from "./chat-continuity-ledger.js";
+import { sourcePasteTokens } from "./chat-source-blocks.js";
 import type { ChatTurnSessionState } from "./chat-turn-prep-service.js";
 
 export const CHAT_COMPACTION_RECENT_TURN_LIMIT = 6;
@@ -12,6 +14,33 @@ export const LOCAL_COMPACTION_GROUP = { windowSize: 2, recentTurns: 2 };
 // beyond this prefix, the remaining turns stay verbatim instead of risking an
 // oversized state write or silently dropping context.
 const CHAT_COMPACTION_MAX_BOUNDARY_TURNS = 512;
+
+export function buildBranchRecordGroups(
+  branchTurnIds: string[],
+  records: ChatMessageRecord[],
+): {
+  turnMessagesById: Map<string, ChatMessageRecord[]>;
+  trailingMessages: ChatMessageRecord[];
+} {
+  const turnMessagesById = new Map<string, ChatMessageRecord[]>();
+  let cursor = 0;
+  for (const turnId of branchTurnIds) {
+    const turnMessages: ChatMessageRecord[] = [];
+    if (cursor < records.length) {
+      turnMessages.push(records[cursor]!);
+      cursor += 1;
+    }
+    if (cursor < records.length && records[cursor]?.role === "assistant") {
+      turnMessages.push(records[cursor]!);
+      cursor += 1;
+    }
+    turnMessagesById.set(turnId, turnMessages);
+  }
+  return {
+    turnMessagesById,
+    trailingMessages: records.slice(cursor),
+  };
+}
 
 /** The branch's messages in order, and grouped by the turn that owns them. */
 export function buildBranchTurnRecords(
@@ -86,6 +115,26 @@ export function collectCompactableTurnIds(
   const compactableBoundaryLength =
     Math.floor(Math.min(compactablePrefixTurnIds.length, CHAT_COMPACTION_MAX_BOUNDARY_TURNS) / windowSize) * windowSize;
   return compactablePrefixTurnIds.slice(0, compactableBoundaryLength);
+}
+
+// A large paste can strand a full pair just outside the boundary and force
+// another cold read next turn. Allow a one-exchange floor for compressible
+// rows or fenced source costing at least 1/8 of context. The caller still stops at its target.
+export function extendBoundaryForLargePaste(
+  { branchTurnIds, protectedTurnIds = [] }: { branchTurnIds: string[]; protectedTurnIds?: readonly string[] },
+  grouped: Map<string, ChatMessageRecord[]>,
+  boundary: string[],
+  contextWindow: number,
+): string[] {
+  if (boundary.length + LOCAL_COMPACTION_GROUP.windowSize !== branchTurnIds.length - 1) return boundary;
+  const paste = grouped.get(branchTurnIds.at(-2)!) ?? [];
+  const threshold = contextWindow / 8;
+  if (!hasLargeRepeatedPaste(paste, threshold) && !paste.some((message) => sourcePasteTokens(message) >= threshold))
+    return boundary;
+  return collectCompactableTurnIds(branchTurnIds, grouped, protectedTurnIds, {
+    ...LOCAL_COMPACTION_GROUP,
+    recentTurns: 1,
+  });
 }
 
 function collectSafeCompleteSummaryTurnIds(

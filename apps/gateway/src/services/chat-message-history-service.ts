@@ -2,8 +2,10 @@ import {
   CHAT_COMPACTION_RECENT_TURN_LIMIT,
   CHAT_COMPACTION_WINDOW_SIZE,
   LOCAL_COMPACTION_GROUP,
+  buildBranchRecordGroups,
   buildBranchTurnRecords,
   collectCompactableTurnIds,
+  extendBoundaryForLargePaste,
   hasRichMessageContent,
   hashBranchTurnSource,
   selectCompatibleCompactionState,
@@ -12,9 +14,12 @@ import {
 import { listCompactionRequests, requestCompactionOf } from "./chat-compaction-request.js";
 import { localCompactionThresholds, resolveCompactionThresholds } from "./chat-compaction-thresholds.js";
 import { normalizeMessagePart } from "./chat-message-part.js";
+import { recentSourceReserve } from "./chat-source-blocks.js";
+import { lastUsablePromptSize } from "./chat-open-ended-reply.js";
 import {
   resolveExactFirstProviderUsage,
   resolveInitialLocalInputEstimate,
+  resolvePendingCompactionEvidence,
   buildLegacyCompactionDimension,
 } from "./chat-compaction-provider-evidence.js";
 import { createHash } from "node:crypto";
@@ -440,7 +445,10 @@ async function compactBranchMappedMessages(
       local,
       Boolean(previous?.toolRuns?.length || previous?.codeModeRunId || input.protectedTurnIds?.length),
     );
-  const group = local ? LOCAL_COMPACTION_GROUP : undefined;
+  // Keep at least the last complete exchange. With a large new paste, retaining a
+  // second exchange can by itself exceed the reply budget before dispatch.
+  const urgent = local && localThresholds && totalTokens >= local.contextWindow - localThresholds.reserveTokens;
+  const group = local ? (urgent ? { ...LOCAL_COMPACTION_GROUP, recentTurns: 1 } : LOCAL_COMPACTION_GROUP) : undefined;
   const windowSize = group?.windowSize ?? CHAT_COMPACTION_WINDOW_SIZE;
   if (input.branchTurnIds.length <= (group?.recentTurns ?? CHAT_COMPACTION_RECENT_TURN_LIMIT)) {
     return input.mapped;
@@ -468,7 +476,7 @@ async function compactBranchMappedMessages(
   };
   const readContextWindow = (providerId?: string, model?: string) =>
     providerId && model ? llm.getModelContextWindow?.(providerId, model) : undefined;
-  const { triggerTokens, rearmTokens } =
+  const { triggerTokens, rearmTokens: normalRearm } =
     localThresholds ?? resolveCompactionThresholds(readContextWindow(providerId, model));
   const supportsState =
     typeof summaryRepo.listCompactionStates === "function" && typeof summaryRepo.upsertCompactionState === "function";
@@ -526,14 +534,17 @@ async function compactBranchMappedMessages(
     return input.mapped;
   }
 
-  const pendingEvidence = breaker?.pendingBranchHeadTurnId
-    ? resolveExactFirstProviderUsage(
-        input.sessionState,
-        input.branchTurnIds,
-        dimension,
-        breaker.pendingBranchHeadTurnId,
-      )
-    : undefined;
+  const { pendingEvidence, delayedEvidence, rearmTokens } = resolvePendingCompactionEvidence({
+    sessionState: input.sessionState,
+    branchTurnIds: input.branchTurnIds,
+    dimension,
+    breaker,
+    compatibleState,
+    local: Boolean(local),
+    urgent: Boolean(urgent),
+    normalRearm,
+    triggerTokens,
+  });
   if (supportsBreaker && breaker?.pendingAttemptId && pendingEvidence) {
     try {
       breaker = await summaryRepo.observeCompactionEvidence({
@@ -573,19 +584,20 @@ async function compactBranchMappedMessages(
   const latestExactUsage = resolveExactFirstProviderUsage(input.sessionState, input.branchTurnIds, dimension);
   const observedInputTokens = latestExactUsage?.inputTokens;
 
+  const rearmEvidence = latestExactUsage ?? (breaker?.status === "closed" ? delayedEvidence : undefined);
   let activeState = compatibleState;
   if (
     activeState &&
     !activeState.armed &&
-    input.branchTurnIds.length > activeState.observedTurnCount &&
-    observedInputTokens !== undefined &&
-    observedInputTokens <= rearmTokens
+    rearmEvidence &&
+    rearmEvidence.observedTurnCount > activeState.observedTurnCount &&
+    rearmEvidence.inputTokens <= rearmTokens
   ) {
     activeState = await summaryRepo.upsertCompactionState({
       ...activeState,
-      baselineInputTokens: observedInputTokens,
-      lastObservedInputTokens: observedInputTokens,
-      observedTurnCount: input.branchTurnIds.length,
+      baselineInputTokens: rearmEvidence.inputTokens,
+      lastObservedInputTokens: rearmEvidence.inputTokens,
+      observedTurnCount: rearmEvidence.observedTurnCount,
       armed: true,
     });
   }
@@ -631,21 +643,27 @@ async function compactBranchMappedMessages(
   const pressureTokens = local
     ? Math.max((priorInputTokens ?? 0) + Math.ceil(addedTokens * localMultiplier), tailTokens)
     : (observedInputTokens ?? totalTokens);
+  // Allow for another source paste without inflating the recorded usage or changing breaker evidence.
+  const reserve = local ? recentSourceReserve(input.records, local.contextWindow) : 0;
+  const admissionTrigger =
+    local && reserve > 0
+      ? Math.min(triggerTokens, Math.max(1, lastUsablePromptSize(local.contextWindow) - reserve))
+      : triggerTokens;
   const breakerAllowsAttempt = validatedForceAction
     ? breaker?.status === "tripped"
     : !breaker || breaker.status === "closed";
   const canCreateInitialBoundary =
     breakerAllowsAttempt &&
     !activeState &&
-    (validatedForceAction ? safeCompleteOlderTurnIds.length >= windowSize : pressureTokens >= triggerTokens);
+    (validatedForceAction ? safeCompleteOlderTurnIds.length >= windowSize : pressureTokens >= admissionTrigger);
   const canExtendBoundary = Boolean(
     breakerAllowsAttempt &&
     activeState &&
     hasCompleteNewWindow &&
     (validatedForceAction ||
       (activeState?.armed &&
-        observedInputTokens !== undefined &&
-        pressureTokens >= triggerTokens &&
+        (observedInputTokens !== undefined || urgent) &&
+        pressureTokens >= admissionTrigger &&
         pressureTokens - activeState.baselineInputTokens >= CHAT_COMPACTION_MIN_GROWTH_TOKENS)),
   );
   const automaticAttempt = canCreateInitialBoundary || canExtendBoundary;
@@ -656,11 +674,14 @@ async function compactBranchMappedMessages(
     !automaticAttempt &&
     (breakerAllowsAttempt || breaker?.status === "awaiting_evidence") &&
     Math.min(requestedTurnCount, safeCompleteOlderTurnIds.length) > existingBoundaryCount;
-  const targetBoundaryTurnIds = automaticAttempt
+  let targetBoundaryTurnIds = automaticAttempt
     ? safeCompleteOlderTurnIds
     : operatorAttempt
       ? safeCompleteOlderTurnIds.slice(0, requestedTurnCount)
       : (activeState?.boundaryTurnIds ?? []);
+  if (local && automaticAttempt && !validatedForceAction && !urgent) {
+    targetBoundaryTurnIds = extendBoundaryForLargePaste(input, grouped, targetBoundaryTurnIds, local.contextWindow);
+  }
   if (targetBoundaryTurnIds.length === 0) {
     return input.mapped;
   }
@@ -898,7 +919,7 @@ async function compactBranchMappedMessages(
       originalAsk: windows[0]?.originalAsk,
       latestAsk: windows.at(-1)?.latestAsk,
     };
-    const rendered = renderChatContinuityLedger(ledger, { maxTokens: Math.min(2000, remaining) });
+    const rendered = renderChatContinuityLedger(ledger, { maxTokens: remaining, localHistory: Boolean(local) });
     if (rendered.requiresSourceExpansion || !rendered.text) return undefined;
     return [
       {
@@ -947,6 +968,8 @@ async function getOrCreateConversationSummary(
       messages: input.messages,
       turnIds: input.turnIds,
       canonicalLinks: canonical.links,
+      summarizeRecords: input.local,
+      summarizeSource: input.local,
     });
     const sourceHash = ledger.sourceHash;
     const existing =
@@ -1062,31 +1085,4 @@ function extractStringFromUnknown(value: unknown): string {
       .join("\n");
   }
   return "";
-}
-
-function buildBranchRecordGroups(
-  branchTurnIds: string[],
-  records: ChatMessageRecord[],
-): {
-  turnMessagesById: Map<string, ChatMessageRecord[]>;
-  trailingMessages: ChatMessageRecord[];
-} {
-  const turnMessagesById = new Map<string, ChatMessageRecord[]>();
-  let cursor = 0;
-  for (const turnId of branchTurnIds) {
-    const turnMessages: ChatMessageRecord[] = [];
-    if (cursor < records.length) {
-      turnMessages.push(records[cursor]!);
-      cursor += 1;
-    }
-    if (cursor < records.length && records[cursor]?.role === "assistant") {
-      turnMessages.push(records[cursor]!);
-      cursor += 1;
-    }
-    turnMessagesById.set(turnId, turnMessages);
-  }
-  return {
-    turnMessagesById,
-    trailingMessages: records.slice(cursor),
-  };
 }

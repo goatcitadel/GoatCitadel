@@ -240,6 +240,7 @@ it.each([
   "agent-model",
   "agent-runtime",
   "agent-specialist",
+  "agent-activity",
   "agent-testing",
   "agent-tool-ceiling",
   "agents",

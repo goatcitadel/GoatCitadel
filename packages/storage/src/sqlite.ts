@@ -4,7 +4,11 @@ import { createChatGoalRunSchema } from "./chat-goal-run-schema.js";
 import { createChatWorkClaimSchema } from "./chat-work-claim-schema.js";
 import { AGENT_PROFILE_REVISION_SQLITE_SQL } from "./agent-profile-revision-schema.js";
 import { createAgentTestSchema } from "./agent-test-schema.js";
-import { AGENT_EXECUTIONS_SQLITE_SQL } from "./agent-execution-store.js";
+import {
+  AGENT_ACTIVITY_COLUMNS,
+  AGENT_ACTIVITY_INDEX_SQL,
+  AGENT_EXECUTIONS_SQLITE_SQL,
+} from "./agent-execution-store.js";
 import { MANAGED_PROJECT_FILE_SCHEMA_SQL } from "./managed-project-file-schema.js";
 import { upgradeMemoryClaimsSchema } from "./memory-claims-schema.js";
 import { upgradeMemoryRecallSchema, upgradeMemoryRecallWordForms } from "./memory-recall-schema.js";
@@ -7690,6 +7694,16 @@ const SCHEMA_MIGRATION_GROUPS: SqliteMigrationGroup[] = [
         version: 305,
         name: "agent_tests",
         up: (db) => createAgentTestSchema(db),
+      },
+      {
+        version: 306,
+        name: "agent_activity",
+        up: (db) => {
+          for (const column of AGENT_ACTIVITY_COLUMNS) {
+            addColumnIfMissingIfTableExists(db, "agent_executions", column, "TEXT");
+          }
+          db.exec(AGENT_ACTIVITY_INDEX_SQL);
+        },
       },
     ],
   },

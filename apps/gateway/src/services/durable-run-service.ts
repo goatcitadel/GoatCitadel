@@ -1310,6 +1310,11 @@ export class DurableRunService {
             preferredChildren.add(admission);
             const run = await this.claimFromQueue([admission], preferredChildren, true);
             if (run) this.startClaimedRun(run, preferredChildren);
+          } else if (preferredChildren.size && !this.workerStopped && !this.isLeaseAcquisitionPaused()) {
+            // A poll may have woken the worker just as the parent lane freed up.
+            // Start at most one handoff before the sweep, just like an admission.
+            const run = await this.claimFromQueue([...preferredChildren], preferredChildren);
+            if (run) this.startClaimedRun(run, preferredChildren);
           }
           const now = Date.now();
           const fullSweep = Math.abs(now - this.lastFullSweepAtMs) >= DURABLE_FULL_SWEEP_INTERVAL_MS;
@@ -2250,6 +2255,7 @@ export class DurableRunService {
     sessionId: string;
     turnId: string;
     timeoutMs: number;
+    progressGraceMs?: number;
   }): Promise<TerminalChatAdmissionReleaseOutcome> {
     return this.reconcileExactTerminalChatAdmission({
       runId: input.runId,
@@ -2257,6 +2263,7 @@ export class DurableRunService {
       expectedSessionId: input.sessionId,
       expectedTurnId: input.turnId,
       timeoutMs: input.timeoutMs,
+      progressGraceMs: input.progressGraceMs,
     });
   }
 
@@ -2342,10 +2349,13 @@ export class DurableRunService {
     expectedTurnId: string;
     expectedAdmissionId?: string;
     timeoutMs: number;
+    progressGraceMs?: number;
   }): Promise<TerminalChatAdmissionReleaseOutcome> {
     const startedAt = Date.now();
     const timeoutMs = Math.max(0, Math.min(input.timeoutMs, 30_000));
-    const deadline = startedAt + timeoutMs;
+    let deadline = startedAt + timeoutMs;
+    const hardDeadline = deadline + Math.max(0, Math.min(input.progressGraceMs ?? 0, timeoutMs));
+    let completedChildren = 0;
     let observedActive = false;
     let pollMs = TERMINAL_CHAT_ADMISSION_RELEASE_POLL_MS;
     try {
@@ -2414,6 +2424,19 @@ export class DurableRunService {
               admissionStatus: admission.status,
             },
           );
+        }
+        // Only a newly persisted child completion earns more stream time.
+        // Polls, local wakes and rewrites of the same pending receipt do not.
+        // Keep the exact admission and terminal authority checks on every pass.
+        if (deadline < hardDeadline && Date.now() < deadline) {
+          const effects = readExactGeneralChatPostCommitSettlement(
+            run.metadata?.generalChatPostCommit,
+          )?.completedEffects;
+          const count = GENERAL_CHAT_POST_COMMIT_DURABLE_EFFECTS.filter(
+            (effect) => Array.isArray(effects) && effects.includes(effect),
+          ).length;
+          if (observedActive && count > completedChildren) deadline = Math.min(hardDeadline, Date.now() + timeoutMs);
+          completedChildren = Math.max(completedChildren, count);
         }
         observedActive = true;
         const reconciliationSettled = await settleTerminalChatReconciliationBeforeDeadline(
@@ -2513,7 +2536,7 @@ export class DurableRunService {
             continue;
           }
           for (const childRunId of settlement.queuedChildRunIds) {
-            this.requestRunProcessing(childRunId);
+            this.requestPostCommitChild(runId, childRunId);
           }
           await this.closeTerminalChatTurnAdmissionIfReady(settlement.run);
           return settlement.complete;
@@ -2557,7 +2580,7 @@ export class DurableRunService {
           continue;
         }
         for (const childRunId of settlement.queuedChildRunIds) {
-          this.requestRunProcessing(childRunId);
+          this.requestPostCommitChild(runId, childRunId);
         }
         await this.closeTerminalChatTurnAdmissionIfReady(settlement.run);
         return settlement.complete;
@@ -2956,7 +2979,7 @@ export class DurableRunService {
       const child = await this.ctx.storage.durableRuns.getRun(childRunId);
       assertGeneralChatPostCommitEffectChildLink(child, parentRunId, expectedMarker.generationId, effect);
       if (child.status === "queued") {
-        this.requestRunProcessing(childRunId);
+        this.requestPostCommitChild(parentRunId, childRunId);
       }
       return undefined;
     }
@@ -3089,9 +3112,16 @@ export class DurableRunService {
       );
     }
     if (committedChildRunId) {
-      this.requestRunProcessing(committedChildRunId);
+      this.requestPostCommitChild(parentRunId, committedChildRunId);
     }
     return committedChildRunId;
+  }
+
+  private requestPostCommitChild(parentRunId: string, childRunId: string): void {
+    // A locally running parent supplies its own child hints and wakes the
+    // queue when it releases its lane. Waking before that point forces an
+    // unrelated recovery sweep while the child is still ineligible.
+    if (!this.lanes.has(parentRunId)) this.requestRunProcessing(childRunId);
   }
 
   private async requireExactParentTurnAdmission(
@@ -5918,13 +5948,19 @@ export class DurableRunService {
   }
 
   private async claimNextQueuedRun(preferredChildren = new Set<string>()): Promise<DurableRunRecord | undefined> {
-    const queued = await this.ctx.storage.durableRuns.listRunIdsByStatus("queued");
     // Committed Chat admissions and child handoffs can both be outside the oldest
     // 500 rows. Try each hint once through the normal readiness, authority and lease checks.
     for (const id of this.pendingChatAdmissions) preferredChildren.add(id);
     this.pendingChatAdmissions.clear();
-    const queuedRunIds = preferredChildren.size ? new Set([...preferredChildren, ...queued]) : queued;
-    return this.claimFromQueue(queuedRunIds, preferredChildren);
+    // Snapshot before claiming. A held lane can reinsert its hint during the
+    // check. Don't enumerate the global queue on a successful direct handoff.
+    const tried = new Set(preferredChildren);
+    if (tried.size) {
+      const run = await this.claimFromQueue(tried, preferredChildren);
+      if (run || this.pendingChatAdmissions.size) return run;
+    }
+    const queued = await this.ctx.storage.durableRuns.listRunIdsByStatus("queued");
+    return this.claimFromQueue(tried.size ? queued.filter((id) => !tried.has(id)) : queued, preferredChildren);
   }
 
   private async claimFromQueue(

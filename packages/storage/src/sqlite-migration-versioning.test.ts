@@ -28,8 +28,8 @@ describe("sqlite schema migrations", () => {
     assert.deepEqual(
       { ...rows.at(-1) },
       {
-        version: 305,
-        name: "agent_tests",
+        version: 306,
+        name: "agent_activity",
       },
     );
     assert.deepEqual(

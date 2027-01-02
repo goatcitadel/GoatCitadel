@@ -184,6 +184,20 @@ The limits are for one run: one reply, or one piece of work given to a worker. T
 
 The Gateway serves these under `/api/v1/agent-tests`. Starting a Real tools test needs `"confirmRealTools": true`.
 
+## See what agents did
+
+**Agents → Activity** lists what each agent worked on: messages in a chat, and work handed to it. You can filter by agent, status, model, project and date, and the address keeps your filters. Open a run to see what it was asked, the tools it used, its approvals, model, tokens, cost and time.
+
+- Everything comes from the Gateway's saved records. What wasn't recorded reads **Unknown**, and a total says when part of it is missing.
+- **Finished** means the run ended normally. It doesn't mean the answer was right.
+- A run that waits for an approval shows it on its page, with the same review as in Chat and the Inbox.
+- **Time** runs from start to end, and includes waiting for you.
+- Tests are left out unless you turn on **Include tests**. A test that still hides its names never appears.
+- **Helpful** and **Not helpful** save your opinion of a finished run, with an optional note. No model sees it, and it changes nothing about the agent.
+- Deleting a conversation removes its runs from here. Deleting an agent keeps them. Messages with no agent aren't listed.
+
+The Gateway serves these under `/api/v1/agent-activity`.
+
 ## Saved versions
 
 The Gateway keeps every saved change to a profile as a numbered version: name, title, summary, specialties, suggested tools, aliases, composer preset, model, limits, icon and custom instructions. A version is never rewritten and does not expire. Permanently deleting a custom agent deletes its versions too.
