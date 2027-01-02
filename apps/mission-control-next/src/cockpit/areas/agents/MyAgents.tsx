@@ -23,6 +23,7 @@ import { Section } from "../../ui/Section";
 import { Skeleton } from "../../ui/Skeleton";
 import { CATALOG_PATH } from "../library/capability-catalog-route";
 import { LIBRARY_SECTION_LABELS } from "../library/library-sections";
+import { activityHref } from "./activity/activity-filters";
 import { AgentListItem } from "./AgentListItem";
 import { AgentToolbar } from "./AgentToolbar";
 import { DuplicateAgentForm } from "./DuplicateAgentForm";
@@ -106,6 +107,7 @@ export function MyAgents({
                 test.setValue(withCandidate(savedCandidate(agent)));
                 navigate(TESTING_HREF);
               }}
+              onActivity={({ agentId }) => navigate(activityHref({ agent: agentId, period: "all" }))}
               onHistory={({ agentId }) => navigate(agentHistoryHref(agentId))}
               onDuplicate={(agent) => {
                 used.current = agent.agentId;

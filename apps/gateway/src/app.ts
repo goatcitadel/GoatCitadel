@@ -61,6 +61,7 @@ import { journeyRoutes } from "./routes/journey.js";
 import { npuRoutes } from "./routes/npu.js";
 import { uiChangeRiskRoutes } from "./routes/ui-change-risk.js";
 import { agentsRoutes } from "./routes/agents.js";
+import { agentActivityRoutes } from "./routes/agent-activity.js";
 import { agentSharingRoutes } from "./routes/agent-sharing.js";
 import { agentTestsRoutes } from "./routes/agent-tests.js";
 import { toolsRoutes } from "./routes/tools.js";
@@ -489,6 +490,7 @@ export async function buildApp(options: GatewayPluginOptions = {}) {
     await app.register(agentsRoutes);
     await app.register(agentSharingRoutes);
     await app.register(agentTestsRoutes);
+    await app.register(agentActivityRoutes);
     await app.register(toolsRoutes);
     await app.register(commsRoutes);
     await app.register(communicationsRoutes);

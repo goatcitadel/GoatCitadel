@@ -134,6 +134,7 @@ import { HeartbeatOccurrenceRepository } from "./heartbeat-occurrence-repo.js";
 import { MemoryContextRepository } from "./memory-context-repo.js";
 import { ContextManifestRepository } from "./context-manifest-repo.js";
 import { MemoryQmdRunRepository } from "./memory-qmd-run-repo.js";
+import { AgentActivityRepository } from "./agent-activity-repo.js";
 import { AgentTestRepository } from "./agent-test-repo.js";
 import { AgentProfileRepository } from "./agent-profile-repo.js";
 import { ImportedAgentCatalogRepository } from "./imported-agent-catalog-repo.js";
@@ -357,6 +358,7 @@ export type {
   StoredAgentTestResult,
   StoredAgentTestRun,
 } from "./agent-test-repo.js";
+export type { AgentActivityFilter, StoredAgentRun } from "./agent-activity-repo.js";
 export { ModelComparisonRunRepository } from "./model-comparison-run-repo.js";
 
 export interface StorageOptions extends Partial<SqliteOptions> {
@@ -428,6 +430,7 @@ export class Storage {
   public readonly chatGoalRuns: ChatGoalRunRepository;
   public readonly chatWorkClaims: ChatWorkClaimRepository;
   public readonly agentProfiles: AgentProfileRepository;
+  public readonly agentActivity: AgentActivityRepository;
   public readonly agentTests: AgentTestRepository;
   public readonly importedAgentCatalog: ImportedAgentCatalogRepository;
   public readonly mesh: MeshRepository;
@@ -636,6 +639,7 @@ export class Storage {
     this.chatGoalRuns = new ChatGoalRunRepository(this.db);
     this.chatWorkClaims = new ChatWorkClaimRepository(this.db);
     this.agentProfiles = new AgentProfileRepository(this.db);
+    this.agentActivity = new AgentActivityRepository(this.db);
     this.agentTests = new AgentTestRepository(this.db);
     this.importedAgentCatalog = new ImportedAgentCatalogRepository(this.db);
     this.mesh = new MeshRepository(this.db);
