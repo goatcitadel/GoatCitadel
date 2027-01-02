@@ -2,6 +2,7 @@ import {
   agentMemoryAccess,
   combineAgentToolCeilings,
   TOOL_GROUPS,
+  TOOLS_EVERY_AGENT_KEEPS,
   type AgentAccess,
   type AgentReference,
   type AgentRunLimits,
@@ -12,26 +13,6 @@ import {
   type ChatTurnMemoryMode,
   type ToolPolicyActorContext,
 } from "@goatcitadel/contracts";
-
-/**
- * A list of allowed tools always keeps these: a turn needs them to find its tools, read its own context, ask the user
- * and return a result. None of them reaches outside the turn. `chat.tool_batch` runs other tools, each checked itself.
- */
-export const TOOLS_EVERY_AGENT_KEEPS: readonly string[] = [
-  "capabilities.search",
-  "capabilities.describe",
-  "capabilities.explain",
-  "skills.read",
-  "tool_artifact.read",
-  "user_input.request",
-  "submit_work_result",
-  "time.now",
-  "context.list",
-  "context.grep",
-  "context.query",
-  "context.read_range",
-  "chat.tool_batch",
-];
 
 /** One agent's saved limits in the form the Gateway enforces. Undefined when they limit nothing. */
 export function agentLimitsLayer(

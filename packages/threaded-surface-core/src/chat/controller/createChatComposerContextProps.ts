@@ -44,6 +44,7 @@ type Input = {
   canSend: boolean;
   profileDependentAdmissionBlockReason:
     | "Model council is temporarily unavailable. Turn Council off to send."
+    | "Saving the agent you chose. You can send in a moment."
     | "Workspace snapshots are temporarily unavailable. Remove the snapshot to send."
     | "Routed external sources are temporarily unavailable. Clear the source selection to send."
     | "Routed documents are temporarily unavailable. Remove the document selection to send."

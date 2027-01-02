@@ -18,6 +18,7 @@ type Input = {
   setPreferenceConflictDraft: Dispatch<SetStateAction<PreferenceConflictDraft>>;
   refreshChatSessionAggregate: (sessionId: string) => Promise<void>;
   setUiError: (value: string | null) => void;
+  setAgentChangesPending: Dispatch<SetStateAction<number>>;
 };
 
 export function useChatPreferenceMutations({
@@ -30,6 +31,7 @@ export function useChatPreferenceMutations({
   setPreferenceConflictDraft,
   refreshChatSessionAggregate,
   setUiError,
+  setAgentChangesPending,
 }: Input) {
   const applyPrefPatchToSession = useCallback(
     async (
@@ -110,13 +112,17 @@ export function useChatPreferenceMutations({
   const handlePrefPatch = useCallback(
     async (patch: ChatSessionPrefsPatch) => {
       if (!selectedSession) return;
+      const choosesAgent = patch.agentId !== undefined;
+      if (choosesAgent) setAgentChangesPending((count) => count + 1);
       try {
         await applyPrefPatchToSession(selectedSession.sessionId, patch);
       } catch {
         // Errors are already surfaced in local state for dock/composer callers.
+      } finally {
+        if (choosesAgent) setAgentChangesPending((count) => count - 1);
       }
     },
-    [applyPrefPatchToSession, selectedSession],
+    [applyPrefPatchToSession, selectedSession, setAgentChangesPending],
   );
   const handleRetryPreferenceDraft = useCallback(async () => {
     if (!preferenceConflictDraft) return;

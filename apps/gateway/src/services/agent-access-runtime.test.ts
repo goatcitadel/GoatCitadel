@@ -1,11 +1,16 @@
-import { AgentAccessSchema, agentMemoryAccess, agentSkillAllowed, type AgentAccessInput } from "@goatcitadel/contracts";
+import {
+  TOOLS_EVERY_AGENT_KEEPS,
+  AgentAccessSchema,
+  agentMemoryAccess,
+  agentSkillAllowed,
+  type AgentAccessInput,
+} from "@goatcitadel/contracts";
 import { describe, expect, it } from "vitest";
 import {
   agentLimitsLayer,
   ceilingOf,
   chatMemorySetting,
   narrowMemoryMode,
-  TOOLS_EVERY_AGENT_KEEPS,
   turnAgentCeiling,
   withTurnAgentLimits,
   withTurnNoteOwner,

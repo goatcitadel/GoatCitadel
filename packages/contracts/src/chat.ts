@@ -2067,6 +2067,8 @@ export interface ChatTurnTraceRecord {
       durableRunId?: string;
       toolRunHashes: string[];
       approvalHashes: string[];
+      /** The agent that answered the original message, or null for none. Missing on copies made before this was kept. */
+      agent?: ChatTurnAgent | null;
     };
     runVariables?: import("./run-variables.js").RunVariableEvidence;
   };

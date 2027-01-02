@@ -723,6 +723,10 @@ async function buildChatThreadFromState(
   const turnAgents = new Map(
     (await runtime.storage.agentActivity.listTurnAgents(sessionId)).map(({ turnId, ...agent }) => [turnId, agent]),
   );
+  // A copied message has no run of its own, so the copy says which agent answered the original.
+  const turnAgentOf = ({ turnId, routing }: ChatTurnTraceRecord) =>
+    turnAgents.get(turnId) ?? (routing.forkImport ? routing.forkImport.agent : null);
+  const showsAgents = renderableTraces.some(turnAgentOf);
   const workspaceFileRootDir = runtime.config
     ? path.resolve(runtime.config.rootDir, runtime.config.assistant.workspaceDir)
     : undefined;
@@ -745,7 +749,7 @@ async function buildChatThreadFromState(
         );
         return {
           trace: projectChatTurnTraceForPublic(trace),
-          ...(turnAgents.size ? { agent: turnAgents.get(trace.turnId) ?? null } : {}),
+          ...(showsAgents ? { agent: turnAgentOf(trace) } : {}),
           userMessage:
             trace.turnId === liveTurnId ? liveAppend?.userMessage : state.messagesById.get(trace.userMessageId),
           assistantMessage: await projectAssistantWorkspaceFileDownloads(

@@ -102,6 +102,21 @@ describe("a chat that uses an agent", { timeout: 60_000 }, () => {
     const { turns } = await request<ChatThreadResponse>("GET", `${chat}/thread`, 200);
     const [a, b] = [alpha, beta].map(({ agentId, name }) => ({ agentId, name }));
     expect(turns.map((turn) => turn.agent)).toEqual([null, a, a, b, null]);
+
+    // A copy of the conversation says the same, and so does a copy of that copy.
+    let [copied, last] = [chat, turns.at(-1)!.turnId];
+    for (let copy = 0; copy < 2; copy += 1) {
+      const { session } = await request<{ session: { sessionId: string; revision: number } }>(
+        "POST",
+        `${copied}/turns/${last}/fork`,
+        201,
+        { expectedRevision: await sessionRevision(copied) },
+      );
+      copied = `/api/v1/chat/sessions/${session.sessionId}`;
+      const thread = await request<ChatThreadResponse>("GET", `${copied}/thread`, 200);
+      expect(thread.turns.map((turn) => turn.agent)).toEqual([null, a, a, b, null]);
+      last = thread.turns.at(-1)!.turnId;
+    }
   });
 
   it("keeps the agent on a short lookup, which otherwise gets a cut-down prompt", async () => {
@@ -439,6 +454,15 @@ describe("a chat that uses an agent", { timeout: 60_000 }, () => {
       title: "Agent",
     });
     return `/api/v1/chat/sessions/${sessionId}`;
+  }
+
+  async function sessionRevision(chat: string): Promise<number> {
+    const { items } = await request<{ items: Array<{ sessionId: string; revision: number }> }>(
+      "GET",
+      "/api/v1/chat/sessions?limit=100",
+      200,
+    );
+    return items.find(({ sessionId }) => chat.endsWith(sessionId))!.revision;
   }
 
   async function revision(chat: string): Promise<number> {

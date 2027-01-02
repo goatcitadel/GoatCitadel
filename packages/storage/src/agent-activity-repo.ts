@@ -218,7 +218,6 @@ export class AgentActivityRepository {
     };
   }
 
-  /** Saves what a person thought of a run that has ended, or takes it away. */
   /** Which agent each of a chat's messages was admitted with. A test's chats stay out, so hidden names stay hidden. */
   public listTurnAgents(sessionId: string): Array<ChatTurnAgent & { turnId: string }> {
     return this.db
@@ -232,6 +231,7 @@ export class AgentActivityRepository {
       .map((row) => ({ turnId: row.turn_id, agentId: row.agent_id, ...(row.name ? { name: row.name } : {}) }));
   }
 
+  /** Saves what a person thought of a run that has ended, or takes it away. */
   public rate(
     workspaceId: string,
     executionId: string,
