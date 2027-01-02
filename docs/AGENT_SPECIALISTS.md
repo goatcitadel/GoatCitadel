@@ -30,11 +30,11 @@ If the agent is changed somewhere else first, nothing is saved and your draft st
 
 ## Start from a template
 
-**Agents → Templates** lists 16 ways of working: the eight built-in roles, and eight more such as Technical Writer and Data Analyst. **Use** opens the editor for a new agent with the instructions filled in.
+**Agents → Templates** lists ten ways of working: the eight built-in roles, and Code Reviewer and Content Planner. **Use** opens the editor for a new agent with the instructions filled in.
 
 - A template fills in text and an icon. It switches on no tools, skills, accounts or model.
 - Your agent is a copy. Later changes to a built-in role don't replace it.
-- The eight extra templates are new. Their answers haven't been compared with Goatherder on its own, so [test](#test-agents-side-by-side) one before you rely on it.
+- The two extra templates are what is left of eight. The others did no better than Goatherder on its own in a [blind comparison](AGENT_COMPARISON_2027_01.md). It was small, so [test](#test-agents-side-by-side) one on your own work.
 
 ## Describe an agent
 
@@ -80,6 +80,8 @@ The **Imported** tab is something else: a catalog of agent definitions from a Gi
 | `POST /api/v1/agents/draft` with `description` | A draft from one model call. Saves nothing. |
 
 ## Check whether the roles behave differently
+
+[Specialists compared with a generalist](AGENT_COMPARISON_2027_01.md) has the scores of all eight roles on four assignments, and what the test doesn't show. To check one change yourself:
 
 Use the same model and settings in separate fresh chats. Start each with a neutral turn, then use the picker to delegate this exact text to one role at a time. Keep the tool policy the same. Record the model, role revision and actual reply.
 

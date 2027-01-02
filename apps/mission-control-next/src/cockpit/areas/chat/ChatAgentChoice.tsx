@@ -84,7 +84,7 @@ export function ChatAgentDialog({ props, onClose }: { props: ComposerProps; onCl
             onChange={(event) => setSearch(event.target.value)}
           />
         ) : null}
-        <div className="max-h-[50dvh] overflow-y-auto">
+        <div className="max-h-96 overflow-y-auto">
           {search.trim() ? null : (
             <AgentChoice
               name="No agent"

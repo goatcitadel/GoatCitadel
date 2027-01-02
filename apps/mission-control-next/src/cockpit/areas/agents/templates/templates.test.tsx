@@ -53,14 +53,14 @@ vi.mock("../../../data/capability-tools-query", () => ({
   toolListQuery: () => ({ queryKey: ["tools"], queryFn: async () => ({ groups: [] }) }),
 }));
 
-const { id: _id, appearance, ...writer } = AGENT_TEMPLATES[0]!;
+const { id: _id, appearance, ...reviewer } = AGENT_TEMPLATES[0]!;
 const reviewed: AgentFileReview = {
   roleId: "release-reviewer",
   roleIdTaken: true,
   freeRoleId: "release-reviewer-2",
   config: {
     schemaVersion: 1,
-    ...writer,
+    ...reviewer,
     name: "Borrowed",
     defaultTools: [],
     aliases: [],
@@ -71,7 +71,7 @@ const reviewed: AgentFileReview = {
   },
   missing: [{ kind: "skill", reason: 'The skill "x" isn\'t installed here.' }],
 };
-const suggestion = { ...writer, appearance, name: "Recipe Keeper", writer: { providerId: "local", model: "small" } };
+const suggestion = { ...reviewer, appearance, name: "Recipe Keeper", writer: { providerId: "local", model: "small" } };
 
 let root: Root, host: HTMLDivElement, client: QueryClient;
 beforeEach(() => {
@@ -152,25 +152,25 @@ const refusal = (status: number, error: string, code = "REFUSED") =>
 const see = (text: string) => vi.waitFor(() => expect(document.body.textContent).toContain(text));
 const sent = () => vi.mocked(api.createAgentProfile).mock.calls[0]![0];
 
-it("lists sixteen templates and says the new ones are unproven", async () => {
+it("lists the templates and says how the extra ones did", async () => {
   await open("/agents?view=templates");
   const names = visible("h3").map((heading) => heading.textContent);
-  expect(names).toHaveLength(16);
+  expect(names).toHaveLength(10);
   expect(names.join()).not.toContain("Goatherder");
-  await see("not yet compared with Goatherder");
+  await see("better than Goatherder on its own");
   expect(api.createAgentProfile).not.toHaveBeenCalled();
 });
 
 it("fills in the editor from a template, and saves only instructions", async () => {
   await open("/agents?view=templates");
-  await click("Use Technical Writer");
-  expect((await field<HTMLInputElement>("Name")).value).toBe("Technical Writer");
+  await click("Use Code Reviewer");
+  expect((await field<HTMLInputElement>("Name")).value).toBe("Code Reviewer");
   expect(window.location.search).toContain("?view=create");
   expect(api.createAgentProfile).not.toHaveBeenCalled();
   await click("Review and create");
   await click("Create agent");
   await vi.waitFor(() => expect(window.location.search).toContain("agentId=made"));
-  expect(sent()).toEqual({ ...writer, appearance, roleId: "technical-writer", aliases: [], defaultTools: [] });
+  expect(sent()).toEqual({ ...reviewer, appearance, roleId: "code-reviewer", aliases: [], defaultTools: [] });
 });
 
 it("asks before a template replaces an unfinished new agent", async () => {
@@ -178,12 +178,12 @@ it("asks before a template replaces an unfinished new agent", async () => {
   await click("Continue");
   await type("Name", "Half done");
   await open("/agents?view=templates");
-  await click("Use Technical Writer");
+  await click("Use Code Reviewer");
   await see("You haven't saved Half done yet.");
   await click("Keep it");
-  await click("Use Technical Writer");
+  await click("Use Code Reviewer");
   await click("Replace it");
-  expect((await field<HTMLInputElement>("Name")).value).toBe("Technical Writer");
+  expect((await field<HTMLInputElement>("Name")).value).toBe("Code Reviewer");
 });
 
 it("offers the way back to an unfinished agent when another start is asked for", async () => {
