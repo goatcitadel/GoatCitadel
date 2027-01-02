@@ -8,6 +8,7 @@ import {
   type AgentRunOrigin,
   type AgentRunRating,
   type AgentRunStatus,
+  type ChatTurnAgent,
 } from "@goatcitadel/contracts";
 import type { DatabaseClient } from "./db.js";
 
@@ -218,6 +219,19 @@ export class AgentActivityRepository {
   }
 
   /** Saves what a person thought of a run that has ended, or takes it away. */
+  /** Which agent each of a chat's messages was admitted with. A test's chats stay out, so hidden names stay hidden. */
+  public listTurnAgents(sessionId: string): Array<ChatTurnAgent & { turnId: string }> {
+    return this.db
+      .prepare(
+        `SELECT e.turn_id, e.agent_id, agent.name
+         FROM agent_executions AS e
+         LEFT JOIN agent_profiles AS agent ON agent.agent_id = e.agent_id
+         WHERE e.session_id = ? AND e.origin = 'chat' AND e.turn_id IS NOT NULL`,
+      )
+      .all<{ turn_id: string; agent_id: string; name: string | null }>(sessionId)
+      .map((row) => ({ turnId: row.turn_id, agentId: row.agent_id, ...(row.name ? { name: row.name } : {}) }));
+  }
+
   public rate(
     workspaceId: string,
     executionId: string,

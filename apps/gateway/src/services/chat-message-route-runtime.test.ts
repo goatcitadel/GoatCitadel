@@ -548,6 +548,18 @@ describe("chat-message-route-runtime", () => {
     expect(thread.activeLeafTurnId).toBe("turn-child-b");
   });
 
+  it("says which agent each message had, once the conversation has used one", async () => {
+    const agents = async (turnAgents?: Parameters<typeof createRuntime>[0]["turnAgents"]) =>
+      (await getChatThread(createRuntime({ state: createThreadState(), turnAgents }), "sess-1")).turns.map(
+        (turn) => turn.agent,
+      );
+    const agent = { agentId: "agent-1", name: "Release Checker" };
+    expect(new Set(await agents())).toEqual(new Set([undefined]));
+    const [root, ...rest] = await agents([{ turnId: "turn-root", ...agent }]);
+    expect(root).toEqual(agent);
+    expect(new Set(rest)).toEqual(new Set([null]));
+  });
+
   it("limits generated-artifact lookup to renderable thread turns", async () => {
     const state = createThreadState();
     state.messagesById.delete("user-b");
@@ -1144,6 +1156,7 @@ function createRuntime(input: {
   heartbeatOccurrence?: HeartbeatOccurrenceRecord;
   terminalHandoff?: VerifiedTerminalTurnWriteHandoff;
   chatTimers?: ChatTimerRecord[];
+  turnAgents?: Array<{ turnId: string; agentId: string; name?: string }>;
   canonicalMessageOverrides?: Map<string, ChatMessageRecord>;
   workspaceFileRootDir?: string;
   resolveOutcome?: {
@@ -1158,6 +1171,7 @@ function createRuntime(input: {
       ? { rootDir: input.workspaceFileRootDir, assistant: { workspaceDir: "." } }
       : undefined,
     storage: {
+      agentActivity: { listTurnAgents: vi.fn(() => input.turnAgents ?? []) },
       chatGeneratedArtifacts: {
         listByTurnIds: vi.fn(() => new Map()),
       },

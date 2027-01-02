@@ -7705,6 +7705,13 @@ const SCHEMA_MIGRATION_GROUPS: SqliteMigrationGroup[] = [
           db.exec(AGENT_ACTIVITY_INDEX_SQL);
         },
       },
+      {
+        version: 307,
+        name: "chat_project_preferred_agents",
+        up: (db) => {
+          addColumnIfMissingIfTableExists(db, "chat_projects", "preferred_agent_ids_json", "TEXT");
+        },
+      },
     ],
   },
 ];

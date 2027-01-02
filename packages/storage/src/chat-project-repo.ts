@@ -12,6 +12,7 @@ interface ChatProjectRow {
   description: string | null;
   workspace_path: string;
   color: string | null;
+  preferred_agent_ids_json?: string | null;
   lifecycle_status: "active" | "archived";
   archived_at: string | null;
   created_at: string;
@@ -24,6 +25,7 @@ export interface ChatProjectCreateInput {
   description?: string;
   workspacePath: string;
   color?: string;
+  preferredAgentIds?: string[];
 }
 
 export interface ChatProjectUpdateInput {
@@ -32,6 +34,7 @@ export interface ChatProjectUpdateInput {
   description?: string;
   workspacePath?: string;
   color?: string;
+  preferredAgentIds?: string[];
 }
 
 export class ChatProjectRepository {
@@ -51,10 +54,10 @@ export class ChatProjectRepository {
     );
     this.insertStmt = db.prepare(`
       INSERT INTO chat_projects (
-        project_id, workspace_id, name, description, workspace_path, color,
+        project_id, workspace_id, name, description, workspace_path, color, preferred_agent_ids_json,
         lifecycle_status, archived_at, created_at, updated_at
       ) VALUES (
-        @projectId, @workspaceId, @name, @description, @workspacePath, @color,
+        @projectId, @workspaceId, @name, @description, @workspacePath, @color, @preferredAgentIdsJson,
         'active', NULL, @createdAt, @updatedAt
       )
     `);
@@ -66,6 +69,7 @@ export class ChatProjectRepository {
         description = @description,
         workspace_path = @workspacePath,
         color = @color,
+        preferred_agent_ids_json = @preferredAgentIdsJson,
         revision = revision + 1,
         updated_at = @updatedAt
       WHERE project_id = @projectId
@@ -151,6 +155,7 @@ export class ChatProjectRepository {
       description: sanitizeOptional(input.description),
       workspacePath: sanitizeWorkspacePath(input.workspacePath),
       color: sanitizeOptional(input.color),
+      preferredAgentIdsJson: agentIdsToJson(input.preferredAgentIds),
       createdAt: now,
       updatedAt: now,
     });
@@ -185,6 +190,7 @@ export class ChatProjectRepository {
             ? sanitizeWorkspacePath(input.workspacePath, current.workspacePath)
             : current.workspacePath,
         color: input.color !== undefined ? sanitizeOptional(input.color) : (current.color ?? null),
+        preferredAgentIdsJson: agentIdsToJson(input.preferredAgentIds ?? current.preferredAgentIds),
       };
       if (next.workspaceId !== (current.workspaceId ?? "default")) {
         this.assertNoManagedFileHistory(current);
@@ -194,7 +200,8 @@ export class ChatProjectRepository {
         next.name === current.name &&
         next.description === (current.description ?? null) &&
         next.workspacePath === current.workspacePath &&
-        next.color === (current.color ?? null)
+        next.color === (current.color ?? null) &&
+        next.preferredAgentIdsJson === agentIdsToJson(current.preferredAgentIds)
       ) {
         return this.assertNoopRevision(projectId, expectedRevision);
       }
@@ -336,6 +343,7 @@ function mapRow(row: ChatProjectRow): ChatProjectRecord {
     description: row.description ?? undefined,
     workspacePath: row.workspace_path,
     color: row.color ?? undefined,
+    preferredAgentIds: parseAgentIds(row.preferred_agent_ids_json),
     lifecycleStatus: row.lifecycle_status,
     archivedAt: row.archived_at ?? undefined,
     createdAt: row.created_at,
@@ -357,6 +365,22 @@ function sanitizeOptional(value?: string): string | null {
   }
   const trimmed = value.trim();
   return trimmed || null;
+}
+
+function agentIdsToJson(agentIds: string[] | undefined): string | null {
+  const unique = [...new Set((agentIds ?? []).map((agentId) => agentId.trim()).filter(Boolean))];
+  return unique.length ? JSON.stringify(unique) : null;
+}
+
+/** A damaged list reads as none: it only orders pickers, so it must never hide the project. */
+function parseAgentIds(json: string | null | undefined): string[] | undefined {
+  if (!json) return undefined;
+  try {
+    const value: unknown = JSON.parse(json);
+    return Array.isArray(value) && value.every((entry) => typeof entry === "string") ? value : undefined;
+  } catch {
+    return undefined;
+  }
 }
 
 function sanitizeWorkspacePath(value: string, unchangedFrom?: string): string {
@@ -405,6 +429,7 @@ function isChatProjectRow(value: unknown): value is ChatProjectRow {
     (typeof value.description === "string" || value.description === null) &&
     typeof value.workspace_path === "string" &&
     (typeof value.color === "string" || value.color === null) &&
+    (typeof value.preferred_agent_ids_json === "string" || (value.preferred_agent_ids_json ?? null) === null) &&
     typeof value.lifecycle_status === "string" &&
     (typeof value.archived_at === "string" || value.archived_at === null) &&
     typeof value.created_at === "string" &&

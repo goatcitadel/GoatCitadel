@@ -720,6 +720,9 @@ async function buildChatThreadFromState(
   const generatedArtifactsByTurnId = await runtime.storage.chatGeneratedArtifacts.listByTurnIds(
     renderableTraces.map((trace) => trace.turnId),
   );
+  const turnAgents = new Map(
+    (await runtime.storage.agentActivity.listTurnAgents(sessionId)).map(({ turnId, ...agent }) => [turnId, agent]),
+  );
   const workspaceFileRootDir = runtime.config
     ? path.resolve(runtime.config.rootDir, runtime.config.assistant.workspaceDir)
     : undefined;
@@ -742,6 +745,7 @@ async function buildChatThreadFromState(
         );
         return {
           trace: projectChatTurnTraceForPublic(trace),
+          ...(turnAgents.size ? { agent: turnAgents.get(trace.turnId) ?? null } : {}),
           userMessage:
             trace.turnId === liveTurnId ? liveAppend?.userMessage : state.messagesById.get(trace.userMessageId),
           assistantMessage: await projectAssistantWorkspaceFileDownloads(

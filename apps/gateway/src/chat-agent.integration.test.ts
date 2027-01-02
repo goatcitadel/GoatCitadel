@@ -97,6 +97,11 @@ describe("a chat that uses an agent", { timeout: 60_000 }, () => {
 
     await choose(chat, null);
     expect(await sent(chat, "And without one.")).not.toContain("Agent for this chat");
+
+    // The conversation says which agent each message really had, by the name the agent has now.
+    const { turns } = await request<ChatThreadResponse>("GET", `${chat}/thread`, 200);
+    const [a, b] = [alpha, beta].map(({ agentId, name }) => ({ agentId, name }));
+    expect(turns.map((turn) => turn.agent)).toEqual([null, a, a, b, null]);
   });
 
   it("keeps the agent on a short lookup, which otherwise gets a cut-down prompt", async () => {

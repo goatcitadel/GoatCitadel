@@ -4,6 +4,7 @@ import type {
   ChatThreadResponse,
   ChatThreadSystemNoticeRecord,
   ChatThreadTurnRecord,
+  ChatTurnAgent,
   ChatTurnTraceRecord,
 } from "@goatcitadel/contracts";
 
@@ -12,6 +13,7 @@ interface ThreadTurnInput {
   userMessage?: ChatMessageRecord;
   assistantMessage?: ChatMessageRecord;
   generatedArtifacts?: ChatGeneratedArtifactReference[];
+  agent?: ChatTurnAgent | null;
 }
 
 interface ThreadNode extends ThreadTurnInput {
@@ -123,6 +125,7 @@ export function buildChatThreadResponse(input: {
           newestLeafTurnId,
         },
         ...(reasoning ? { thinking: reasoning } : {}),
+        ...(node.agent !== undefined ? { agent: node.agent } : {}),
       };
     });
 
