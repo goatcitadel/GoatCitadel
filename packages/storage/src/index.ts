@@ -136,6 +136,7 @@ import { ContextManifestRepository } from "./context-manifest-repo.js";
 import { MemoryQmdRunRepository } from "./memory-qmd-run-repo.js";
 import { AgentActivityRepository } from "./agent-activity-repo.js";
 import { AgentNoteRepository } from "./agent-note-repo.js";
+export { assertNoteSize } from "./agent-note-repo.js";
 import { AgentTestRepository } from "./agent-test-repo.js";
 import { AgentProfileRepository } from "./agent-profile-repo.js";
 import { ImportedAgentCatalogRepository } from "./imported-agent-catalog-repo.js";

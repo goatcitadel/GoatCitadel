@@ -17,6 +17,12 @@ export interface AgentNoteRecord {
   updatedAt: string;
 }
 
+/** One page, newest first. `nextBefore` is there when older notes follow. */
+export interface AgentNotePage<Note = AgentNoteListItem> {
+  items: Note[];
+  nextBefore?: string;
+}
+
 /** A note as the operator sees it. */
 export interface AgentNoteListItem extends AgentNoteRecord {
   projectName?: string;

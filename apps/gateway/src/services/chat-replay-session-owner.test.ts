@@ -1,4 +1,4 @@
-import { afterEach, beforeAll, expect, it } from "vitest";
+import { afterEach, beforeAll, expect, it, vi } from "vitest";
 import { createSqliteAsyncStorage } from "@goatcitadel/storage";
 import type { ChatSessionRecord } from "@goatcitadel/contracts";
 import { createReplayScratchSession } from "./chat-replay-session-owner.js";
@@ -39,6 +39,7 @@ it("keeps a message's limited web access on the copy that a replay runs", async 
   });
   const session = (sessionId: string) => ({ sessionId, workspaceId: "default" }) as ChatSessionRecord;
 
+  const inheritDelegatedSessionToolGrants = vi.fn(async () => undefined);
   const replay = await createReplayScratchSession(
     {
       storage: asyncStorage,
@@ -52,7 +53,7 @@ it("keeps a message's limited web access on the copy that a replay runs", async 
         storage.chatSessionMeta.ensure("session-replay", undefined, "default");
         return session("session-replay");
       },
-      inheritDelegatedSessionToolGrants: async () => undefined,
+      inheritDelegatedSessionToolGrants,
       normalizeWorkspaceId: () => "default",
     },
     "session-source",
@@ -62,4 +63,6 @@ it("keeps a message's limited web access on the copy that a replay runs", async 
   const copy = storage.chatTurnTraces.get(replay.sourceTurnId);
   expect(copy.sessionId).toBe("session-replay");
   expect(copy.fullWebAccess).toBe(false);
+  // This also keeps the copy as private as its source when an agent used its own notes there.
+  expect(inheritDelegatedSessionToolGrants).toHaveBeenCalledExactlyOnceWith("session-source", "session-replay");
 });

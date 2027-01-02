@@ -167,7 +167,7 @@ export class MemoryCorpusService {
         : {}),
     };
     const agentId = noteOwner(request, "write");
-    if (agentId) return this.ownNotes.prepareWrite(agentId, target);
+    if (agentId) return this.ownNotes.prepareWrite(agentId, target, material.content);
     await this.ownNotes.assertSharedSaveAllowed(request.sessionId);
     return this.deps.noteRepository.prepareWrite(target);
   }

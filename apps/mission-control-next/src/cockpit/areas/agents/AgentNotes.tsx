@@ -1,6 +1,7 @@
 import { useRef, useState } from "react";
-import { useQuery, useQueryClient } from "@tanstack/react-query";
+import { useInfiniteQuery, useQueryClient } from "@tanstack/react-query";
 import type { AgentNoteListItem } from "@goatcitadel/contracts";
+import { isApiRequestError } from "@goatcitadel/mission-control-shared/api/http-internal";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
 import { deleteAgentNote, fetchAgentNotes } from "@goatcitadel/mission-control-shared/api/operators-agents-files";
 import { Button } from "../../ui/Button";
@@ -23,26 +24,36 @@ export function AgentNotes({
 }) {
   const client = useQueryClient();
   const queryKey = agentKeys.notes(agentId, workspaceId);
-  const query = useQuery({
+  const query = useInfiniteQuery({
     queryKey,
-    queryFn: ({ signal }) => fetchAgentNotes(agentId, workspaceId, { signal }),
+    queryFn: ({ pageParam, signal }) =>
+      fetchAgentNotes(agentId, workspaceId, { signal, ...(pageParam ? { before: pageParam } : {}) }),
+    initialPageParam: "",
+    getNextPageParam: (page) => page.nextBefore,
     staleTime: 0,
   });
   const action = useTestAction(agentId);
   const [asking, setAsking] = useState<string>();
+  /** Keeps the list, which has the focus, after its last note is deleted. */
+  const [deleted, setDeleted] = useState(false);
   const heading = useRef<HTMLHeadingElement>(null);
   /** The focused button goes away with the question, so focus moves to the list's heading. */
   const closeQuestion = () => {
     setAsking(undefined);
     heading.current?.focus();
   };
-  const notes = query.data ?? [];
-  if (!expected && !query.error && !notes.length) return null;
+  const notes = query.data?.pages.flatMap((page) => page.items) ?? [];
+  if (!expected && !deleted && !query.error && !notes.length) return null;
   const remove = (noteId: string) =>
     action.run(
       noteId,
-      () => deleteAgentNote(agentId, workspaceId, noteId),
+      () =>
+        deleteAgentNote(agentId, workspaceId, noteId).catch((error: unknown) => {
+          // Someone else deleted it first, which is what was asked for.
+          if (!isApiRequestError(error) || error.status !== 404) throw error;
+        }),
       async () => {
+        setDeleted(true);
         closeQuestion();
         await client.invalidateQueries({ queryKey });
       },
@@ -114,9 +125,22 @@ export function AgentNotes({
               </li>
             ))}
           </ul>
+          {query.hasNextPage ? (
+            <Button
+              size="sm"
+              variant="ghost"
+              className="justify-self-start"
+              loading={query.isFetchingNextPage}
+              onClick={() => void query.fetchNextPage()}
+            >
+              Show older notes
+            </Button>
+          ) : null}
         </>
       ) : query.data ? (
-        <p className="text-sm text-fg-secondary">No notes yet. Ask the agent in Chat to remember something.</p>
+        <p className="text-sm text-fg-secondary">
+          {expected ? "No notes yet. Ask the agent in Chat to remember something." : "No notes left."}
+        </p>
       ) : null}
       <ActionError error={action.error} />
     </section>

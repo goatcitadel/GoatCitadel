@@ -388,6 +388,7 @@ function createDelegationHarness() {
     return buildResponse(role, childSessionId);
   });
   gateway.storage = {
+    agentNotes: { copyChatMarks: vi.fn(async () => undefined) },
     chatSessionPrefs: {
       ensure: vi.fn(() => prefs),
     },

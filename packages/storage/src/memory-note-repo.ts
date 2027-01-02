@@ -12,6 +12,9 @@ import { KnowledgeRepository } from "./knowledge-repo.js";
 import { memorySessionScope } from "./memory-session-scope.js";
 import { MEMORY_ITEM_ORIGIN_COLUMNS, memoryItemSourceHash } from "./memory-item-source.js";
 
+/** How long a saved note may be, in characters. Shared memory and an agent's own notes use the same limits. */
+export const MEMORY_NOTE_LIMITS = { namespace: 200, title: 500, content: 65_536 } as const;
+
 interface PrepareNoteInput {
   sessionId: string;
   workspaceId?: string;
@@ -85,10 +88,10 @@ export class MemoryNoteRepository {
   }
   public write(input: WriteMemoryNoteInput) {
     if (
-      input.content.length > 65_536 ||
+      input.content.length > MEMORY_NOTE_LIMITS.content ||
       !input.content.trim() ||
-      input.namespace.length > 200 ||
-      input.title.length > 500 ||
+      input.namespace.length > MEMORY_NOTE_LIMITS.namespace ||
+      input.title.length > MEMORY_NOTE_LIMITS.title ||
       redactSecretText(input.content.normalize("NFKC"), { env: process.env }).redactionCount ||
       redactStructuredSecrets(
         { namespace: input.namespace, title: input.title, metadata: input.metadata },

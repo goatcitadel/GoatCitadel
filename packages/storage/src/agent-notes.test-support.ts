@@ -1,7 +1,7 @@
 import assert from "node:assert/strict";
 import { randomUUID } from "node:crypto";
 import { it } from "node:test";
-import { AgentNoteRepository } from "./agent-note-repo.js";
+import { AgentNoteRepository, NOTES_PER_PAGE } from "./agent-note-repo.js";
 import { AgentProfileRepository } from "./agent-profile-repo.js";
 import { ChatMessageRepository } from "./chat-message-repo.js";
 import { ChatProjectRepository } from "./chat-project-repo.js";
@@ -12,63 +12,64 @@ import { ChatSideChatRepository } from "./chat-side-chat-repo.js";
 import type { DatabaseClient } from "./db.js";
 import { SessionRepository } from "./session-repo.js";
 
+export function agentNoteSetup(db: DatabaseClient) {
+  const notes = new AgentNoteRepository(db);
+  const profiles = new AgentProfileRepository(db);
+  const workspaceId = `workspace-${randomUUID()}`;
+  const newAgent = () => {
+    const name = `agent-${randomUUID()}`;
+    return profiles.create({ roleId: name, name, title: "Helper", summary: "Helps" }).agentId;
+  };
+  const newChat = (inWorkspace = workspaceId, projectId?: string) => {
+    const sessionId = `session-${randomUUID()}`;
+    new SessionRepository(db).upsert({
+      sessionId,
+      sessionKey: sessionId,
+      kind: "dm",
+      channel: "chat",
+      account: "operator",
+      timestamp: new Date().toISOString(),
+    });
+    new ChatSessionLifecycleRepository(db).initialize({
+      workspaceId: inWorkspace,
+      sessionId,
+      actorId: "operator-a",
+      idempotencyKey: `initialize-${sessionId}`,
+      correlationId: "initialize",
+    });
+    new ChatSessionMetaRepository(db).patch(sessionId, { origin: "operator" } as never);
+    if (projectId) new ChatSessionProjectRepository(db).assign(sessionId, projectId);
+    return sessionId;
+  };
+  const newProject = () =>
+    new ChatProjectRepository(db).create({ workspaceId, name: `Project ${randomUUID()}`, workspacePath: "p" })
+      .projectId;
+  const prepare = (agentId: string, sessionId: string, title = "Tea", more = {}) =>
+    notes.prepareWrite({
+      agentId,
+      sessionId,
+      namespace: "default",
+      title,
+      upsert: false,
+      trustLevel: "trusted_workspace",
+      ...more,
+    });
+  const save = (agentId: string, sessionId: string, title = "Tea", content = "Likes green tea") =>
+    notes.write({
+      binding: prepare(agentId, sessionId, title),
+      namespace: "default",
+      title,
+      content,
+      upsert: false,
+    });
+  const titles = (agentId: string, sessionId: string, query?: string) =>
+    notes.search({ agentId, sessionId, query, limit: 50 }).map(({ title }) => title);
+  return { db, notes, profiles, workspaceId, newAgent, newChat, newProject, prepare, save, titles };
+}
+
 /** The same checks run on SQLite, a new PostgreSQL database and an upgraded one. */
 export function agentNoteTests(open: () => DatabaseClient): void {
-  const setup = () => {
-    const db = open();
-    const notes = new AgentNoteRepository(db);
-    const profiles = new AgentProfileRepository(db);
-    const workspaceId = `workspace-${randomUUID()}`;
-    const newAgent = () => {
-      const name = `agent-${randomUUID()}`;
-      return profiles.create({ roleId: name, name, title: "Helper", summary: "Helps" }).agentId;
-    };
-    const newChat = (inWorkspace = workspaceId, projectId?: string) => {
-      const sessionId = `session-${randomUUID()}`;
-      new SessionRepository(db).upsert({
-        sessionId,
-        sessionKey: sessionId,
-        kind: "dm",
-        channel: "chat",
-        account: "operator",
-        timestamp: new Date().toISOString(),
-      });
-      new ChatSessionLifecycleRepository(db).initialize({
-        workspaceId: inWorkspace,
-        sessionId,
-        actorId: "operator-a",
-        idempotencyKey: `initialize-${sessionId}`,
-        correlationId: "initialize",
-      });
-      new ChatSessionMetaRepository(db).patch(sessionId, { origin: "operator" } as never);
-      if (projectId) new ChatSessionProjectRepository(db).assign(sessionId, projectId);
-      return sessionId;
-    };
-    const newProject = () =>
-      new ChatProjectRepository(db).create({ workspaceId, name: `Project ${randomUUID()}`, workspacePath: "p" })
-        .projectId;
-    const prepare = (agentId: string, sessionId: string, title = "Tea", more = {}) =>
-      notes.prepareWrite({
-        agentId,
-        sessionId,
-        namespace: "default",
-        title,
-        upsert: false,
-        trustLevel: "trusted_workspace",
-        ...more,
-      });
-    const save = (agentId: string, sessionId: string, title = "Tea", content = "Likes green tea") =>
-      notes.write({
-        binding: prepare(agentId, sessionId, title),
-        namespace: "default",
-        title,
-        content,
-        upsert: false,
-      });
-    const titles = (agentId: string, sessionId: string, query?: string) =>
-      notes.search({ agentId, sessionId, query, limit: 50 }).map(({ title }) => title);
-    return { db, notes, profiles, workspaceId, newAgent, newChat, newProject, prepare, save, titles };
-  };
+  const setup = () => agentNoteSetup(open());
 
   it("finds a note only for its own agent, workspace and project", () => {
     const { newAgent, newChat, newProject, save, titles } = setup();
@@ -133,7 +134,7 @@ export function agentNoteTests(open: () => DatabaseClient): void {
     save(agentId, chat);
     const late = prepare(agentId, chat, "Late");
     profiles.hardDelete(agentId);
-    assert.deepEqual(notes.listForOperator(workspaceId, agentId), []);
+    assert.deepEqual(notes.listForOperator(workspaceId, agentId).items, []);
     assert.throws(
       () => notes.write({ binding: late, namespace: "default", title: "Late", content: "x", upsert: false }),
       /no longer exists/,
@@ -170,6 +171,18 @@ export function agentNoteTests(open: () => DatabaseClient): void {
     new ChatSessionProjectRepository(db).assign(chat, newProject());
     assert.equal(notes.holdsOthersNotes(chat, owner), true, "its notes from outside the project are in this chat");
     assert.equal(notes.hasUsedNotes(newChat()), false);
+  });
+
+  it("refuses a note that shared memory would find too long, or that is empty", () => {
+    const { notes, workspaceId, newAgent, newChat, prepare } = setup();
+    const [agentId, chat] = [newAgent(), newChat()];
+    const write = (title: string, content: string) =>
+      notes.write({ binding: prepare(agentId, chat, title), namespace: "default", title, content, upsert: false });
+    assert.throws(() => write("Long", "a".repeat(65_537)), /content is too long/);
+    assert.throws(() => write("a".repeat(501), "Text"), /title is too long/);
+    assert.throws(() => write("Empty", " "), /no text/);
+    assert.deepEqual(notes.listForOperator(workspaceId, agentId).items, []);
+    assert.equal(write("Longest", "a".repeat(65_536)).content.length, 65_536);
   });
 
   it("searches past the chats that hold notes, and never leaves out the chat that asks", () => {
@@ -209,15 +222,41 @@ export function agentNoteTests(open: () => DatabaseClient): void {
     assert.equal(notes.hasUsedNotes(open), false);
   });
 
+  it("lists every note once, a page at a time", () => {
+    const { notes, workspaceId, newAgent, newChat, save } = setup();
+    const [agentId, chat] = [newAgent(), newChat()];
+    // Many of these share a time, so the order has to fall back on the ID.
+    const saved = Array.from({ length: NOTES_PER_PAGE * 2 + 1 }, (_, index) => save(agentId, chat, `Note ${index}`));
+    const seen: string[] = [];
+    let before: string | undefined;
+    do {
+      const page = notes.listForOperator(workspaceId, agentId, before);
+      assert.ok(page.items.length <= NOTES_PER_PAGE);
+      seen.push(...page.items.map(({ noteId }) => noteId));
+      before = page.nextBefore;
+    } while (before);
+    assert.deepEqual(seen.sort(), saved.map(({ noteId }) => noteId).sort());
+  });
+
+  it("accepts an approved target whose fields come back in another order", () => {
+    const { notes, newAgent, newChat, prepare, save } = setup();
+    const [agentId, chat] = [newAgent(), newChat()];
+    const { noteId, sourceHash } = save(agentId, chat);
+    const replacing = { upsert: true, expectedItemId: noteId, expectedSourceHash: sourceHash };
+    const binding = Object.fromEntries(Object.entries(prepare(agentId, chat, "Tea", replacing)).reverse()) as never;
+    const changed = { namespace: "default", title: "Tea", content: "Black tea", upsert: true };
+    assert.equal(notes.write({ binding, ...changed }).content, "Black tea");
+  });
+
   it("lets the operator list and delete notes in one workspace", () => {
     const { notes, workspaceId, newAgent, newChat, save } = setup();
     const [owner, other, chat] = [newAgent(), newAgent(), newChat()];
     const { noteId } = save(owner, chat);
-    assert.deepEqual(notes.listForOperator("elsewhere", owner), []);
+    assert.deepEqual(notes.listForOperator("elsewhere", owner).items, []);
     assert.equal(notes.delete("elsewhere", owner, noteId), false);
     assert.equal(notes.delete(workspaceId, other, noteId), false);
-    assert.equal(notes.listForOperator(workspaceId, owner)[0]?.sourceSessionId, chat);
+    assert.equal(notes.listForOperator(workspaceId, owner).items[0]?.sourceSessionId, chat);
     assert.equal(notes.delete(workspaceId, owner, noteId), true);
-    assert.deepEqual(notes.listForOperator(workspaceId, owner), []);
+    assert.deepEqual(notes.listForOperator(workspaceId, owner).items, []);
   });
 }

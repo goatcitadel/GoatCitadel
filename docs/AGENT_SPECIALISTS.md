@@ -202,7 +202,7 @@ You can always read everything. **Memory** in the agent's editor lists its notes
 
 | Request | Result |
 | --- | --- |
-| `GET /api/v1/agents/:agentId/notes?workspaceId=` | The agent's notes in that workspace, newest first. |
+| `GET /api/v1/agents/:agentId/notes?workspaceId=&before=` | A page of the agent's notes in that workspace, newest first. Send `nextBefore` back as `before` for older ones. |
 | `DELETE /api/v1/agents/:agentId/notes/:noteId?workspaceId=` | Deletes one note. |
 
 Limits:
@@ -211,6 +211,7 @@ Limits:
 - What the agent writes in a chat is part of that chat. You, and any agent you choose there later, can read it.
 - Files and knowledge documents the agent saves are not notes. Block those tools too if they should stay private.
 - Notes are found by their words, not by meaning.
+- A note can have up to 65,536 characters, and one search returns no more than that in all.
 - Exporting an agent leaves its notes out. A backup of GoatCitadel includes them.
 
 ## Choose an agent's model and run limits

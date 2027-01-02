@@ -1,4 +1,4 @@
-import { NotFoundError, type AgentNoteListItem } from "@goatcitadel/contracts";
+import { NotFoundError, type AgentNotePage } from "@goatcitadel/contracts";
 import type { AsyncStorage as Storage } from "@goatcitadel/storage";
 
 /** What the operator may do with an agent's own notes: see them and delete them. */
@@ -12,9 +12,10 @@ export function createAgentNoteRoutes(deps: {
         throw new NotFoundError("This note was already deleted.");
     },
     /** With the names a person knows each note's project and chat by. */
-    listAgentNotes: async (workspaceId: string, agentId: string): Promise<AgentNoteListItem[]> => {
+    listAgentNotes: async (workspaceId: string, agentId: string, before?: string): Promise<AgentNotePage> => {
       const { agentNotes, chatProjects, chatSessionMeta } = deps.storage;
-      const notes = await agentNotes.listForOperator(deps.normalizeWorkspaceId(workspaceId), agentId);
+      const page = await agentNotes.listForOperator(deps.normalizeWorkspaceId(workspaceId), agentId, before);
+      const notes = page.items;
       const projects = await namesOf(
         notes.flatMap(({ projectId }) => projectId ?? []),
         async (id) => (await chatProjects.find(id))?.name,
@@ -26,11 +27,12 @@ export function createAgentNoteRoutes(deps: {
           return chat && (chat.title?.trim() || "Untitled chat");
         },
       );
-      return notes.map((note) => {
+      const items = notes.map((note) => {
         const projectName = note.projectId && projects.get(note.projectId);
         const sourceChatTitle = chats.get(note.sourceSessionId);
         return { ...note, ...(projectName ? { projectName } : {}), ...(sourceChatTitle ? { sourceChatTitle } : {}) };
       });
+      return { ...page, items };
     },
   };
 }

@@ -1,11 +1,15 @@
 import { createHash, randomUUID } from "node:crypto";
+import { isDeepStrictEqual } from "node:util";
 import {
   ConflictError,
+  ValidationError,
+  type AgentNotePage,
   type AgentNoteRecord,
   type MemoryToolWriteBinding,
   type ToolExecutionTrustLevel,
 } from "@goatcitadel/contracts";
 import type { DatabaseClient } from "./db.js";
+import { MEMORY_NOTE_LIMITS } from "./memory-note-repo.js";
 import { memorySessionScope } from "./memory-session-scope.js";
 
 /**
@@ -47,6 +51,9 @@ export const AGENT_NOTE_CHATS_SQL = `WITH RECURSIVE below(session_id) AS (
 
 /** The project of a chat outside every project. Notes made there stay outside every project too. */
 const NO_PROJECT = "";
+/** How many notes the operator's list reads at a time. */
+export const NOTES_PER_PAGE = 20;
+const CURSOR_BREAK = "~";
 
 interface NoteRow {
   note_id: string;
@@ -95,7 +102,7 @@ export class AgentNoteRepository {
       const matches = this.db
         .prepare(
           `SELECT * FROM agent_notes WHERE agent_id = ? AND workspace_id = ? AND project_id = ? AND namespace = ?
-             AND title = ? ORDER BY note_id LIMIT 2`,
+             AND title = ? ORDER BY note_id LIMIT 2${this.forUpdate}`,
         )
         .all<NoteRow>(agentId, scope.workspaceId, projectId, input.namespace, input.title);
       const [current] = matches;
@@ -117,17 +124,18 @@ export class AgentNoteRepository {
     content: string;
     upsert: boolean;
   }): AgentNoteRecord {
+    assertNoteSize(input);
     return this.db.transaction("immediate", () => {
       const { agentNote, ...session } = input.binding;
       if (!agentNote) throw new ConflictError({ message: "This note has no agent." });
+      // One save at a time for each agent, so the check below still holds when the note is written.
       const agent = this.db
-        .prepare(
-          `SELECT agent_id FROM agent_profiles WHERE agent_id = ?${this.db.dialect === "postgres" ? " FOR SHARE" : ""}`,
-        )
+        .prepare(`SELECT agent_id FROM agent_profiles WHERE agent_id = ?${this.forUpdate}`)
         .get(agentNote.agentId);
       if (!agent) throw new ConflictError({ message: "The agent this note belongs to no longer exists." });
       const current = this.prepareWrite({ ...session, ...agentNote, ...input });
-      if (JSON.stringify(current) !== JSON.stringify(input.binding)) {
+      // An approval reads its saved target back with the fields in another order.
+      if (!isDeepStrictEqual(current, input.binding)) {
         throw new ConflictError({ message: "The chat, project or note changed after review." });
       }
       const noteId = current.expectedItemId ?? randomUUID();
@@ -184,12 +192,26 @@ export class AgentNoteRepository {
     });
   }
 
-  /** For the operator, who may see every agent's notes in a workspace. Never hand this to a model. */
-  public listForOperator(workspaceId: string, agentId: string): AgentNoteRecord[] {
-    return this.db
-      .prepare("SELECT * FROM agent_notes WHERE agent_id = ? AND workspace_id = ? ORDER BY updated_at DESC, note_id")
-      .all<NoteRow>(agentId, workspaceId)
-      .map(toNote);
+  /** One page for the operator, who may see every agent's notes in a workspace. Never hand this to a model. */
+  public listForOperator(workspaceId: string, agentId: string, before?: string): AgentNotePage<AgentNoteRecord> {
+    const [updatedAt, noteId] = before?.split(CURSOR_BREAK) ?? [];
+    const rows = this.db
+      .prepare(
+        `SELECT * FROM agent_notes WHERE agent_id = ? AND workspace_id = ?
+           ${before === undefined ? "" : "AND (updated_at < ? OR (updated_at = ? AND note_id < ?))"}
+         ORDER BY updated_at DESC, note_id DESC LIMIT ${NOTES_PER_PAGE + 1}`,
+      )
+      .all<NoteRow>(
+        agentId,
+        workspaceId,
+        ...(before === undefined ? [] : [updatedAt ?? "", updatedAt ?? "", noteId ?? ""]),
+      );
+    const items = rows.slice(0, NOTES_PER_PAGE).map(toNote);
+    const last = items.at(-1);
+    return {
+      items,
+      ...(last && rows.length > items.length ? { nextBefore: `${last.updatedAt}${CURSOR_BREAK}${last.noteId}` } : {}),
+    };
   }
 
   public delete(workspaceId: string, agentId: string, noteId: string): boolean {
@@ -217,6 +239,11 @@ export class AgentNoteRepository {
   /** A copied chat holds the same text, so it gets the same marks. */
   public copyChatMarks(fromSessionId: string, toSessionId: string): void {
     for (const mark of this.marks(fromSessionId)) this.markChat(toSessionId, mark.agent_id, mark.project_id);
+  }
+
+  /** SQLite's immediate transactions already keep other writers out. */
+  private get forUpdate(): string {
+    return this.db.dialect === "postgres" ? " FOR UPDATE" : "";
   }
 
   private marks(sessionId: string): Array<{ agent_id: string; project_id: string }> {
@@ -256,6 +283,18 @@ export class AgentNoteRepository {
         .get<{ project_id: string }>(sessionId)?.project_id ?? NO_PROJECT
     );
   }
+}
+
+/** Call it before asking anyone to approve, so nobody approves a note that can't be saved. */
+export function assertNoteSize(note: { namespace: string; title: string; content: string }): void {
+  const tooLong = (["namespace", "title", "content"] as const).find(
+    (key) => note[key].length > MEMORY_NOTE_LIMITS[key],
+  );
+  if (tooLong)
+    throw new ValidationError({
+      message: `The note's ${tooLong} is too long. It can have up to ${MEMORY_NOTE_LIMITS[tooLong]} characters.`,
+    });
+  if (!note.content.trim()) throw new ValidationError({ message: "The note has no text." });
 }
 
 function toNote(row: NoteRow): AgentNoteRecord {

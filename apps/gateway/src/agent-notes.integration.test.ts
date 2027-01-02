@@ -4,8 +4,9 @@ import path from "node:path";
 import {
   BUILTIN_AGENT_PROFILES,
   type AgentAccessInput,
-  type AgentNoteListItem,
+  type AgentNotePage,
   type AgentProfileRecord,
+  type ChatDelegateResponse,
   type ChatThreadResponse,
 } from "@goatcitadel/contracts";
 import { afterAll, beforeAll, beforeEach, describe, expect, it, vi } from "vitest";
@@ -132,12 +133,16 @@ describe("an agent's own notes", { timeout: 60_000 }, () => {
     // Two chats say the same word. Only the one without an agent's notes may turn up elsewhere.
     await sendAndRun(chat, "The kingfisher belongs to the private chat.");
     // A worker gets text from that chat, so its own chat is as private.
-    await request("POST", `${chat}/delegate`, 200, {
+    const delegated = await request<ChatDelegateResponse>("POST", `${chat}/delegate`, 200, {
       objective: "Check that the kingfisher belongs to the private chat.",
       roles: ["coder"],
       providerId,
       model,
     });
+    const [step] = delegated.steps;
+    expect(step?.status, JSON.stringify(delegated)).toBe("completed");
+    const worker = await inject("GET", `/api/v1/chat/sessions/${step!.childSessionId}/messages`);
+    expect(worker.body).toContain("belongs to the private chat");
     await sendAndRun(await chatWith(null), "The kingfisher belongs to the open chat.");
     const looked = await sendAndRun(await chatWith(null), "What did I say before?", {
       tool: "session.search",
@@ -155,6 +160,25 @@ describe("an agent's own notes", { timeout: 60_000 }, () => {
     );
     const copied = await sendAndRun(`/api/v1/chat/sessions/${fork.session.sessionId}`, "And here?");
     expect(copied.trace.memoryMode).toBe("read_only");
+  });
+
+  it("changes a note it has read, once that is approved, and refuses one too long before asking", async () => {
+    const keeper = await createAgent("keeper", OWN);
+    const chat = await chatWith(keeper);
+    await saveNote(chat);
+    const [note] = await notesOf(keeper);
+    const upsert = (content: string) =>
+      sendAndRun(chat, "Please remember this instead.", {
+        tool: "memory.upsert",
+        args: { title: "Heron", content, expectedItemId: note!.noteId, expectedSourceHash: note!.sourceHash },
+      });
+    const refused = await upsert("a".repeat(65_537));
+    expect(refused.toolRuns.filter((run) => run.toolName === "memory.upsert" && run.approvalId)).toEqual([]);
+    const changed = await upsert("the heron flies at dusk");
+    expect(ran(changed, "memory.upsert"), JSON.stringify(changed.toolRuns)).toBe(true);
+    expect((await notesOf(keeper)).map(({ noteId, content }) => [noteId, content])).toEqual([
+      [note!.noteId, "the heron flies at dusk"],
+    ]);
   });
 
   it("refuses an owner a caller names, in a tool call from outside Chat", async () => {
@@ -181,6 +205,7 @@ describe("an agent's own notes", { timeout: 60_000 }, () => {
     const [first] = await notesOf(keeper);
     const url = `/api/v1/agents/${keeper}/notes/${first!.noteId}`;
     await request("DELETE", `${url}?workspaceId=elsewhere`, 404);
+    await request("DELETE", `${url}?workspaceId=bad/name`, 400);
     await request("DELETE", `${url}?workspaceId=default`, 200);
     await request("DELETE", `${url}?workspaceId=default`, 404);
     expect(await notesOf(keeper)).toHaveLength(1);
@@ -236,8 +261,7 @@ describe("an agent's own notes", { timeout: 60_000 }, () => {
       .at(-1)?.rawBody ?? "";
 
   const notesOf = async (agentId: string) =>
-    (await request<{ items: AgentNoteListItem[] }>("GET", `/api/v1/agents/${agentId}/notes?workspaceId=default`, 200))
-      .items;
+    (await request<AgentNotePage>("GET", `/api/v1/agents/${agentId}/notes?workspaceId=default`, 200)).items;
 
   async function chatWith(agentId: string | null): Promise<string> {
     const chat = await createChat();
