@@ -14,6 +14,14 @@ function request(toolName: string, overrides: Partial<ToolInvokeRequest> = {}): 
 }
 
 describe("knowledgeApprovalPreview scope summary", () => {
+  it("names an agent's own notes as where the text goes", () => {
+    const binding = { agentNote: true } as unknown as ToolInvokeRequest["memoryWriteBinding"];
+    expect(knowledgeApprovalPreview(request("memory.write", { memoryWriteBinding: binding }))).toMatchObject({
+      target: "This agent's own notes, for this workspace and project",
+      scopeSummary: expect.stringContaining("Other agents and shared memory can't read them."),
+    });
+    expect(knowledgeApprovalPreview(request("memory.write"))?.target).toBe("Memory namespace: decisions");
+  });
   it("shows the exact invitation and RSVP decision in the approval", () => {
     const preview = knowledgeApprovalPreview(
       request("calendar.respond_event", {

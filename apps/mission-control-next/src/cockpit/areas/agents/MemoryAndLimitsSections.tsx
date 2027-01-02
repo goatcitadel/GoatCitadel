@@ -27,7 +27,7 @@ export function MemorySection({
           >
             <option value="">Same as Chat</option>
             <option value="read_only">Read only: can look things up, never saves</option>
-            <option value="own">Its own notes: only this agent can read them</option>
+            <option value="own">Its own notes, which only it can read</option>
             <option value="off">Off: doesn&apos;t read or save</option>
           </select>
         )}

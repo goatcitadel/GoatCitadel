@@ -98,8 +98,22 @@ describe("an agent's own notes", { timeout: 60_000 }, () => {
       workspacePath: "birds",
     });
     const inProject = await chatWith(keeper);
-    await request("POST", `${inProject}/project`, 200, { projectId: project.projectId });
+    await request("POST", `${inProject}/project`, 200, {
+      projectId: project.projectId,
+      expectedRevision: await sessionRevision(inProject),
+    });
     expect(await search(inProject)).not.toContain(SECRET);
+
+    // Nobody is asked to approve a save that could only be refused.
+    const before = (await notesOf(second)).length;
+    await choose(chat, second);
+    const turn = await sendAndRun(chat, "Please remember this.", {
+      tool: "memory.write",
+      args: { title: "Taken", content: SECRET },
+    });
+    expect(ran(turn, "memory.write")).toBe(false);
+    expect(turn.toolRuns.filter((run) => run.toolName === "memory.write" && run.approvalId)).toEqual([]);
+    expect(await notesOf(second)).toHaveLength(before);
   });
 
   it("keeps the chat where an agent used its notes out of shared memory and other chats", async () => {
@@ -115,13 +129,23 @@ describe("an agent's own notes", { timeout: 60_000 }, () => {
     expect(ran(turn, "memory.write")).toBe(false);
     expect(turn.trace.memoryMode).toBe("read_only");
 
-    const elsewhere = await chatWith(null);
-    const looked = await sendAndRun(elsewhere, "What did I say before?", {
+    // Two chats say the same word. Only the one without an agent's notes may turn up elsewhere.
+    await sendAndRun(chat, "The kingfisher belongs to the private chat.");
+    // A worker gets text from that chat, so its own chat is as private.
+    await request("POST", `${chat}/delegate`, 200, {
+      objective: "Check that the kingfisher belongs to the private chat.",
+      roles: ["coder"],
+      providerId,
+      model,
+    });
+    await sendAndRun(await chatWith(null), "The kingfisher belongs to the open chat.");
+    const looked = await sendAndRun(await chatWith(null), "What did I say before?", {
       tool: "session.search",
-      args: { query: "heron", scope: "prior" },
+      args: { query: "kingfisher", scope: "prior" },
     });
     expect(ran(looked, "session.search"), JSON.stringify(looked.toolRuns)).toBe(true);
-    expect(lastRequest()).not.toContain(SECRET);
+    expect(lastRequest()).toContain("belongs to the open chat");
+    expect(lastRequest()).not.toContain("belongs to the private chat");
 
     const fork = await request<{ session: { sessionId: string } }>(
       "POST",
@@ -205,8 +229,11 @@ describe("an agent's own notes", { timeout: 60_000 }, () => {
     );
   }
 
+  /** The newest request that carries a tool's result. Background calls also reach this model, so the last one may not. */
   const lastRequest = () =>
-    provider.requests.filter((entry) => entry.path.endsWith("/completions")).at(-1)?.rawBody ?? "";
+    provider.requests
+      .filter((entry) => entry.path.endsWith("/completions") && entry.rawBody.includes('"role":"tool"'))
+      .at(-1)?.rawBody ?? "";
 
   const notesOf = async (agentId: string) =>
     (await request<{ items: AgentNoteListItem[] }>("GET", `/api/v1/agents/${agentId}/notes?workspaceId=default`, 200))
@@ -255,6 +282,15 @@ describe("an agent's own notes", { timeout: 60_000 }, () => {
       title: "Notes",
     });
     return `/api/v1/chat/sessions/${sessionId}`;
+  }
+
+  async function sessionRevision(chat: string): Promise<number> {
+    const { items } = await request<{ items: Array<{ sessionId: string; revision: number }> }>(
+      "GET",
+      "/api/v1/chat/sessions?limit=100",
+      200,
+    );
+    return items.find(({ sessionId }) => chat.endsWith(sessionId))!.revision;
   }
 
   async function revision(chat: string): Promise<number> {

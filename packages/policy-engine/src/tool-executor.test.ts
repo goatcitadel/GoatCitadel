@@ -312,6 +312,7 @@ describe("executeTool", () => {
     ]);
     const searchStorage = {
       chatMessages: { searchMessages },
+      agentNotes: { hasUsedNotes: vi.fn(() => false) },
       sessions: { getBySessionId: vi.fn(() => ({ kind: "dm" })) },
       chatSessionMeta: {
         get: vi.fn((sessionId: string) =>

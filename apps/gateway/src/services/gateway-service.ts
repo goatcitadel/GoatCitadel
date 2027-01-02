@@ -1571,7 +1571,7 @@ export class GatewayService {
       searchMemory: (request) => this.memoryLifecycleService.readMemoryTool(request),
       prepareMemoryWrite: (request) => this.memoryLifecycleService.prepareMemoryWriteTool(request),
       writeMemory: (request, input) => this.memoryLifecycleService.writeMemoryTool(request, input),
-      writeAgentNote: (request) => this.memoryLifecycleService.writeAgentNoteTool(request),
+      writeAgentNote: (request) => this.memoryLifecycleService.agentNotes.write(request),
       configureRuntime: (_request, targetId) => this.runtimeConfigurationService.assertConfigurationAvailable(targetId),
       resolveApprovalActionTokenSecret: (secretRef) => this.approvalRemoteTokenSecrets.resolve(secretRef),
       deleteApprovalActionTokenSecret: (secretRef) => this.approvalRemoteTokenSecrets.delete(secretRef),
@@ -6634,14 +6634,14 @@ export class GatewayService {
   }
 
   public async inheritDelegatedSessionToolGrants(parentSessionId: string, childSessionId: string): Promise<void> {
-    const inheritedGrants = buildDelegatedSessionToolGrantCopies({
+    // The new chat gets text from its parent, which can quote an agent's own notes.
+    await this.storage.agentNotes.copyChatMarks(parentSessionId, childSessionId);
+    for (const grantInput of buildDelegatedSessionToolGrantCopies({
       parentSessionId,
       childSessionId,
       parentGrants: await this.listActiveToolGrants("session", parentSessionId),
       childGrants: await this.listActiveToolGrants("session", childSessionId),
-    });
-
-    for (const grantInput of inheritedGrants) {
+    })) {
       await this.createToolGrant(grantInput);
     }
   }

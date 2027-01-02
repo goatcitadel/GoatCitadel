@@ -14,7 +14,8 @@ export const AGENT_CEILING_ASK_REASON = "agent_ceiling_requires_approval";
 
 /**
  * Checks an agent's tool limits. `toolNames` are the tool's exact name and, for a connected service, its shared policy
- * name; a rule naming either one applies. `noteOwner` is the agent whose own notes this turn may use. The result only denies or asks: the caller must never read it as an allow.
+ * name; a rule naming either one applies. `noteOwner` is the agent whose own notes this turn may use. The result only
+ * denies or asks: the caller must never read it as an allow.
  */
 export function evaluateAgentCeiling(
   value: unknown,

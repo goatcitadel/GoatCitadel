@@ -4013,6 +4013,22 @@
       "evidence": "chat-agent.integration.test.ts covers the running Gateway; agent-activity.test.ts covers the records on both databases.",
       "maxHostCallbacks": 0,
       "maxDependencyMemberAccesses": 10
+    },
+    {
+      "path": "apps/gateway/src/services/agent-note-tools.ts",
+      "planStep": "C0",
+      "reason": "One owner for the memory tools of an agent that keeps its own notes, and for the rule that keeps those notes out of shared memory.",
+      "evidence": "agent-notes.integration.test.ts covers saving, finding, refusals and worker chats on a running Gateway.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 8
+    },
+    {
+      "path": "apps/gateway/src/services/agent-note-routes.ts",
+      "planStep": "C0",
+      "reason": "Lets the operator list and delete an agent's own notes, in one workspace at a time.",
+      "evidence": "agent-notes.integration.test.ts covers listing, deletion and another workspace; agent-notes.test.ts covers both databases.",
+      "maxHostCallbacks": 0,
+      "maxDependencyMemberAccesses": 4
     }
   ]
 }

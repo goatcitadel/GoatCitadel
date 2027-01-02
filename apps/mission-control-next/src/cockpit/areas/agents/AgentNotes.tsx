@@ -1,4 +1,4 @@
-import { useState } from "react";
+import { useRef, useState } from "react";
 import { useQuery, useQueryClient } from "@tanstack/react-query";
 import type { AgentNoteListItem } from "@goatcitadel/contracts";
 import { describeApiError } from "@goatcitadel/mission-control-shared/api/describe-api-error";
@@ -30,6 +30,12 @@ export function AgentNotes({
   });
   const action = useTestAction(agentId);
   const [asking, setAsking] = useState<string>();
+  const heading = useRef<HTMLHeadingElement>(null);
+  /** The focused button goes away with the question, so focus moves to the list's heading. */
+  const closeQuestion = () => {
+    setAsking(undefined);
+    heading.current?.focus();
+  };
   const notes = query.data ?? [];
   if (!expected && !query.error && !notes.length) return null;
   const remove = (noteId: string) =>
@@ -37,23 +43,29 @@ export function AgentNotes({
       noteId,
       () => deleteAgentNote(agentId, workspaceId, noteId),
       async () => {
-        setAsking(undefined);
+        closeQuestion();
         await client.invalidateQueries({ queryKey });
       },
     );
   return (
     <section aria-label="Its notes in this workspace" className="grid gap-3">
-      <h3 className="text-sm font-semibold text-fg">Its notes in this workspace</h3>
+      <h3 ref={heading} tabIndex={-1} className="text-sm font-semibold text-fg outline-none">
+        Its notes in this workspace
+      </h3>
       {query.error ? (
         <Callout announce={false} tone="error">
           <span className="flex flex-wrap items-center gap-2">
-            <span className="min-w-0 flex-1 basis-48">{describeApiError(query.error).summary}</span>
+            <span className="min-w-0 flex-1 basis-48">
+              {query.data ? "This list may be out of date. " : ""}
+              {describeApiError(query.error).summary}
+            </span>
             <Button size="sm" onClick={() => void query.refetch()}>
               Try again
             </Button>
           </span>
         </Callout>
-      ) : query.isPending ? (
+      ) : null}
+      {query.isPending ? (
         <p className="text-sm text-fg-secondary">Loading its notes…</p>
       ) : notes.length ? (
         <>
@@ -94,7 +106,7 @@ export function AgentNotes({
                     >
                       Delete note
                     </Button>
-                    <Button size="sm" onClick={() => setAsking(undefined)}>
+                    <Button size="sm" onClick={closeQuestion}>
                       Keep
                     </Button>
                   </div>
@@ -103,9 +115,9 @@ export function AgentNotes({
             ))}
           </ul>
         </>
-      ) : (
+      ) : query.data ? (
         <p className="text-sm text-fg-secondary">No notes yet. Ask the agent in Chat to remember something.</p>
-      )}
+      ) : null}
       <ActionError error={action.error} />
     </section>
   );

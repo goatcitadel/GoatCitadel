@@ -1,6 +1,4 @@
-import { NotFoundError } from "@goatcitadel/contracts";
 import type {
-  AgentNoteListItem,
   AgencyCatalogImportRequest,
   AgencyCatalogImportResponse,
   AgentProfileArchiveInput,
@@ -19,6 +17,7 @@ import type {
   ImportedAgentCatalogStatePatchInput,
 } from "@goatcitadel/contracts";
 import type { AsyncStorage as Storage } from "@goatcitadel/storage";
+import { createAgentNoteRoutes } from "./agent-note-routes.js";
 import { previewAgentRuntime } from "./agent-runtime-resolver.js";
 import { checkAgentText, checkSpecialistInstructions } from "./agent-specialist-service.js";
 import { buildCatalogSpecialistSuggestion, importAgencyCatalog } from "./agency-agent-catalog-service.js";
@@ -190,10 +189,7 @@ export function createAgentsRoutePort(deps: AgentsRoutePortDependencies): Agents
     getAgentRevision,
     getImportedAgentCatalogEntry: async (entryId: string): Promise<ImportedAgentCatalogRecord> =>
       deps.storage.importedAgentCatalog.get(entryId),
-    deleteAgentNote: async (workspaceId: string, agentId: string, noteId: string): Promise<void> => {
-      if (!(await deps.storage.agentNotes.delete(deps.normalizeWorkspaceId(workspaceId), agentId, noteId)))
-        throw new NotFoundError("This note was already deleted.");
-    },
+    ...createAgentNoteRoutes(deps),
     hardDeleteAgentProfile: async (agentId: string): Promise<boolean> => {
       const deleted = await deps.storage.agentProfiles.hardDelete(agentId);
       if (deleted) {
@@ -221,8 +217,6 @@ export function createAgentsRoutePort(deps: AgentsRoutePortDependencies): Agents
       });
       return imported;
     },
-    listAgentNotes: (workspaceId: string, agentId: string) =>
-      listNotes(deps.storage, deps.normalizeWorkspaceId(workspaceId), agentId),
     listAgentRevisions: async (agentId: string, limit?: number, before?: number): Promise<AgentRevisionPage> =>
       deps.storage.agentProfiles.listRevisions(agentId, limit, before),
     listAgents: async (view = "active", limit = 500): Promise<AgentProfileRecord[]> => {
@@ -420,32 +414,4 @@ function normalizeLookupValue(value: string): string {
     .toLowerCase()
     .replace(/[^a-z0-9]+/g, " ")
     .trim();
-}
-
-/** An agent's notes with the names a person knows their project and chat by. */
-async function listNotes(storage: Storage, workspaceId: string, agentId: string): Promise<AgentNoteListItem[]> {
-  const notes = await storage.agentNotes.listForOperator(workspaceId, agentId);
-  const projects = await namesOf(
-    notes.flatMap(({ projectId }) => projectId ?? []),
-    async (id) => (await storage.chatProjects.find(id))?.name,
-  );
-  const chats = await namesOf(
-    notes.map(({ sourceSessionId }) => sourceSessionId),
-    async (id) => {
-      const chat = await storage.chatSessionMeta.get(id);
-      return chat && (chat.title?.trim() || "Untitled chat");
-    },
-  );
-  return notes.map((note) => {
-    const projectName = note.projectId && projects.get(note.projectId);
-    const sourceChatTitle = chats.get(note.sourceSessionId);
-    return { ...note, ...(projectName ? { projectName } : {}), ...(sourceChatTitle ? { sourceChatTitle } : {}) };
-  });
-}
-
-async function namesOf(
-  ids: readonly string[],
-  read: (id: string) => Promise<string | undefined>,
-): Promise<Map<string, string | undefined>> {
-  return new Map(await Promise.all([...new Set(ids)].map(async (id) => [id, await read(id)] as const)));
 }

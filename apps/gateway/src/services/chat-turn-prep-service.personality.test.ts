@@ -73,6 +73,7 @@ function createHost(
       chatAttachments: {
         listByIds: vi.fn(() => []),
       },
+      agentNotes: { hasUsedNotes: async () => false },
       chatSessionPrefs: {
         ensure: vi.fn(() => prefs),
         patch: vi.fn(() => prefs),

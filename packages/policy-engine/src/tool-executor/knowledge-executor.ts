@@ -262,6 +262,7 @@ async function sessionSearch(request: ToolInvokeRequest, storage: AsyncStorage) 
     ...(scope === "session" ? { sessionId: request.sessionId } : {}),
     ...(scope === "prior" ? { excludeSessionId: request.sessionId } : {}),
     includeHidden: scope === "session",
+    ...(scope === "session" ? {} : { withoutAgentNotesFor: request.sessionId }),
     limit,
     contextRadius: 0,
   };

@@ -3,6 +3,7 @@ import { randomUUID } from "node:crypto";
 import { it } from "node:test";
 import { AgentNoteRepository } from "./agent-note-repo.js";
 import { AgentProfileRepository } from "./agent-profile-repo.js";
+import { ChatMessageRepository } from "./chat-message-repo.js";
 import { ChatProjectRepository } from "./chat-project-repo.js";
 import { ChatSessionLifecycleRepository } from "./chat-session-lifecycle-repo.js";
 import { ChatSessionMetaRepository } from "./chat-session-meta-repo.js";
@@ -142,20 +143,25 @@ export function agentNoteTests(open: () => DatabaseClient): void {
   it("marks the chats that showed notes, with their side chats and copies", () => {
     const { db, notes, workspaceId, newAgent, newChat, newProject, save, titles } = setup();
     const [owner, other] = [newAgent(), newAgent()];
-    const [chat, sideChat, copy, reading] = [newChat(), newChat(), newChat(), newChat()];
+    const [chat, sideChat, deeper, copy, reading] = [newChat(), newChat(), newChat(), newChat(), newChat()];
     titles(owner, reading);
     assert.equal(notes.hasUsedNotes(reading), false, "an empty search showed nothing");
     save(owner, chat);
-    new ChatSideChatRepository(db).upsert({
-      sideChatId: `side-${randomUUID()}`,
-      parentSessionId: chat,
-      childSessionId: sideChat,
-      workspaceId,
-      createdFromSurface: "chat",
-    });
+    for (const [parentSessionId, childSessionId] of [
+      [chat, sideChat],
+      [sideChat, deeper],
+    ] as const) {
+      new ChatSideChatRepository(db).upsert({
+        sideChatId: `side-${randomUUID()}`,
+        parentSessionId,
+        childSessionId,
+        workspaceId,
+        createdFromSurface: "chat",
+      });
+    }
     notes.copyChatMarks(chat, copy);
     titles(owner, reading);
-    for (const sessionId of [chat, sideChat, copy, reading]) {
+    for (const sessionId of [chat, sideChat, deeper, copy, reading]) {
       assert.equal(notes.hasUsedNotes(sessionId), true);
       assert.equal(notes.holdsOthersNotes(sessionId, owner), false);
       assert.equal(notes.holdsOthersNotes(sessionId, other), true);
@@ -164,6 +170,43 @@ export function agentNoteTests(open: () => DatabaseClient): void {
     new ChatSessionProjectRepository(db).assign(chat, newProject());
     assert.equal(notes.holdsOthersNotes(chat, owner), true, "its notes from outside the project are in this chat");
     assert.equal(notes.hasUsedNotes(newChat()), false);
+  });
+
+  it("searches past the chats that hold notes, and never leaves out the chat that asks", () => {
+    const { db, notes, workspaceId, newAgent, newChat, save } = setup();
+    const messages = new ChatMessageRepository(db);
+    const [marked, sideChat, open] = [newChat(), newChat(), newChat()];
+    save(newAgent(), marked);
+    new ChatSideChatRepository(db).upsert({
+      sideChatId: `side-${randomUUID()}`,
+      parentSessionId: marked,
+      childSessionId: sideChat,
+      workspaceId,
+      createdFromSurface: "chat",
+    });
+    for (const [sessionId, content] of [
+      [marked, "kingfisher kingfisher kingfisher"],
+      [sideChat, "kingfisher kingfisher"],
+      [open, "a kingfisher in a much longer message about other things"],
+    ] as const) {
+      messages.upsert({
+        messageId: `message-${randomUUID()}`,
+        sessionId,
+        role: "user",
+        actorType: "user",
+        actorId: "operator",
+        sourceAuthority: "operator",
+        content,
+        timestamp: new Date().toISOString(),
+      });
+    }
+    const found = (options: object) =>
+      messages.searchMessages("kingfisher", { workspaceId, limit: 1, ...options }).map((hit) => hit.sessionId);
+    assert.deepEqual(found({}), [marked], "the operator's own search finds everything");
+    assert.deepEqual(found({ withoutAgentNotesFor: open }), [open]);
+    assert.deepEqual(found({ withoutAgentNotesFor: newChat(), excludeSessionId: marked }), [open]);
+    assert.deepEqual(found({ withoutAgentNotesFor: marked }), [marked]);
+    assert.equal(notes.hasUsedNotes(open), false);
   });
 
   it("lets the operator list and delete notes in one workspace", () => {

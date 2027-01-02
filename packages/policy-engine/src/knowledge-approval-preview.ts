@@ -255,7 +255,9 @@ export function knowledgeApprovalPreview(request: ToolInvokeRequest): Record<str
   const preview: Record<string, unknown> = {
     toolName: request.toolName,
     sessionId: text(request.sessionId, "not supplied"),
-    target: `Memory namespace: ${namespace}`,
+    target: request.memoryWriteBinding?.agentNote
+      ? "This agent's own notes, for this workspace and project"
+      : `Memory namespace: ${namespace}`,
     title: text(args.title, request.toolName),
     scopeSummary: knowledgeScopeSummary(
       request,

@@ -38,6 +38,13 @@ CREATE TABLE IF NOT EXISTS agent_note_chats (
 );
 `;
 
+/** The chats `hasUsedNotes` is true for, as a subquery. */
+export const AGENT_NOTE_CHATS_SQL = `WITH RECURSIVE below(session_id) AS (
+  SELECT session_id FROM agent_note_chats
+  UNION SELECT side.child_session_id FROM chat_side_chats AS side
+    JOIN below ON side.parent_session_id = below.session_id
+) SELECT session_id FROM below`;
+
 /** The project of a chat outside every project. Notes made there stay outside every project too. */
 const NO_PROJECT = "";
 
@@ -193,7 +200,7 @@ export class AgentNoteRepository {
     );
   }
 
-  /** Whether an agent saw its notes in this chat, or in the chat it is a side chat of. */
+  /** Whether an agent saw its notes in this chat, or in a chat it is a side chat of. */
   public hasUsedNotes(sessionId: string): boolean {
     return this.marks(sessionId).length > 0;
   }
@@ -215,11 +222,14 @@ export class AgentNoteRepository {
   private marks(sessionId: string): Array<{ agent_id: string; project_id: string }> {
     return this.db
       .prepare(
-        `SELECT agent_id, project_id FROM agent_note_chats WHERE session_id = ? OR session_id IN (
-           SELECT parent_session_id FROM chat_side_chats WHERE child_session_id = ?
-         )`,
+        `WITH RECURSIVE above(session_id) AS (
+           SELECT CAST(? AS TEXT)
+           UNION SELECT side.parent_session_id FROM chat_side_chats AS side
+             JOIN above ON side.child_session_id = above.session_id
+         )
+         SELECT DISTINCT agent_id, project_id FROM agent_note_chats WHERE session_id IN (SELECT session_id FROM above)`,
       )
-      .all<{ agent_id: string; project_id: string }>(sessionId, sessionId);
+      .all<{ agent_id: string; project_id: string }>(sessionId);
   }
 
   private markChat(sessionId: string, agentId: string, projectId: string): void {
